@@ -1,0 +1,6 @@
+{
+  "name": "BathindaBite",
+  "description": "Bathinda's own zero-markup food delivery PWA with direct restaurant menu prices, automatic GPS detection, and live order tracking.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

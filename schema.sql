@@ -1,0 +1,111 @@
+-- BathindaBite Supabase Schema & Realtime Setup
+-- Run this SQL in your Supabase SQL Editor
+
+create extension if not exists "pgcrypto";
+
+-- 1. Customers table
+create table if not exists public.customers (
+  phone text primary key,
+  name text not null default 'Bathinda Foodie',
+  saved_address text default '',
+  locality text default 'Model Town Phase 1',
+  created_at timestamptz not null default now()
+);
+
+-- 2. Restaurants table
+create table if not exists public.restaurants (
+  id text primary key,
+  restaurant_id text,
+  name text not null,
+  locality text not null,
+  cuisines text[] not null default '{}',
+  image_url text not null,
+  is_open boolean not null default true,
+  rating numeric(2,1) not null default 4.2,
+  delivery_time text not null default '25-30 mins',
+  min_order integer not null default 99,
+  is_pure_veg boolean not null default false,
+  starting_price integer not null default 99,
+  created_at timestamptz not null default now()
+);
+
+-- 3. Menu items table
+create table if not exists public.menu_items (
+  id text primary key,
+  restaurant_id text not null references public.restaurants(id) on delete cascade,
+  name text not null,
+  category text not null,
+  price integer not null,
+  is_veg boolean not null default true,
+  description text not null default '',
+  image_url text not null,
+  in_stock boolean not null default true,
+  is_recommended boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- 4. Orders table
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  order_id text,
+  restaurant_id text not null,
+  restaurant_name text not null,
+  customer_name text not null,
+  customer_phone text not null,
+  delivery_address text not null,
+  locality text not null,
+  latitude double precision,
+  longitude double precision,
+  maps_link text,
+  items_json jsonb not null default '[]'::jsonb,
+  items jsonb not null default '[]'::jsonb,
+  item_total integer not null,
+  delivery_fee integer not null default 30,
+  platform_fee integer not null default 5,
+  grand_total integer not null,
+  total_amount integer,
+  payout integer,
+  payment_method text not null check (payment_method in ('ONLINE', 'Online', 'COD')),
+  payment_status text not null default 'Pending',
+  razorpay_payment_id text,
+  status text not null default 'Pending' check (
+    status in ('Pending', 'Accepted', 'Preparing', 'Ready_for_Pickup', 'Out_for_Delivery', 'Delivered', 'Cancelled')
+  ),
+  instructions text default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_orders_customer_phone on public.orders (customer_phone, created_at desc);
+create index if not exists idx_menu_items_restaurant on public.menu_items (restaurant_id);
+
+-- Enable Row Level Security with permissive client access for customer app
+alter table public.customers enable row level security;
+alter table public.restaurants enable row level security;
+alter table public.menu_items enable row level security;
+alter table public.orders enable row level security;
+
+drop policy if exists "Public read restaurants" on public.restaurants;
+create policy "Public read restaurants" on public.restaurants for select using (true);
+
+drop policy if exists "Public read menu_items" on public.menu_items;
+create policy "Public read menu_items" on public.menu_items for select using (true);
+
+drop policy if exists "Customer upsert own profile" on public.customers;
+create policy "Customer upsert own profile" on public.customers for all using (true) with check (true);
+
+drop policy if exists "Customer orders access" on public.orders;
+create policy "Customer orders access" on public.orders for all using (true) with check (true);
+
+-- Enable Supabase Realtime for live order tracking
+alter publication supabase_realtime add table public.orders;
+
+-- Sample Bathinda Restaurants Seed Data
+insert into public.restaurants (id, name, locality, cuisines, image_url, is_open, rating, delivery_time, min_order, is_pure_veg, starting_price)
+values
+  ('rest-haveli', 'Bathinda Tandoor Haveli', 'Model Town Phase 1', array['North Indian', 'Tandoor', 'Thali'], '/src/assets/images/bathinda_tandoori_platter_1796725776300.jpg', true, 4.5, '25-30 mins', 120, false, 110),
+  ('rest-chaap', 'Veer Ji Malai Chaap Wale', 'Ajit Road', array['Chaap', 'North Indian', 'Rolls'], '/src/assets/images/bathinda_soya_chaap_1796725778528.jpg', true, 4.4, '20-25 mins', 99, true, 99),
+  ('rest-pizza', 'Oven Craft Woodfire Pizzeria', 'Bibiwala Road', array['Pizza', 'Burgers', 'Italian'], '/src/assets/images/bathinda_pizza_woodfired_1796725776733.jpg', true, 4.3, '25-30 mins', 149, true, 129),
+  ('rest-momos', 'Pahadi Momo & Wok Express', 'Goniana Road', array['Momos', 'Chinese', 'Rolls'], '/src/assets/images/bathinda_momos_street_1796725776798.jpg', true, 4.2, '18-24 mins', 80, false, 79),
+  ('rest-burger', 'Urban Grill Burger Co.', 'Power House Road', array['Burgers', 'Fries', 'Shakes'], '/src/assets/images/bathinda_burger_fries_1796725776959.jpg', true, 4.1, '22-28 mins', 99, false, 89),
+  ('rest-rasoi', 'Bansal Shuddh Vaishno Dhaba', 'Bhagu Road', array['Thali', 'North Indian', 'Sweets'], '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg', false, 4.6, '30-35 mins', 100, true, 90)
+on conflict (id) do nothing;
