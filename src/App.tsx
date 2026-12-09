@@ -1,0 +1,524 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Home, ReceiptText, Search, User } from 'lucide-react';
+import { CartCheckoutSheet } from './components/CartCheckoutSheet';
+import { HomeFeed } from './components/HomeFeed';
+import { LocationSheet } from './components/LocationSheet';
+import { LoginScreen } from './components/LoginScreen';
+import { OrdersScreen } from './components/OrdersScreen';
+import { ProfileScreen } from './components/ProfileScreen';
+import { ReplaceCartSheet } from './components/ReplaceCartSheet';
+import { RestaurantMenu } from './components/RestaurantMenu';
+import { SearchScreen } from './components/SearchScreen';
+import { OfflineIndicator } from './components/VegBadge';
+import { SAMPLE_MENU_ITEMS, SAMPLE_RESTAURANTS } from './data/bathindaData';
+import {
+  detectBathindaLocation,
+  loadSavedLocation,
+} from './lib/location';
+import {
+  createOrder,
+  fetchAllMenuItems,
+  fetchCustomerProfile,
+  fetchOrdersByPhone,
+  fetchRestaurants,
+  getSavedSession,
+  saveSessionLocally,
+  subscribeToCustomerOrders,
+  SupabaseOrderError,
+} from './lib/supabase';
+import {
+  AppTab,
+  CartItem,
+  CustomerSession,
+  LocationData,
+  MenuItem,
+  Order,
+  PendingBufferOrder,
+  Restaurant,
+} from './types';
+
+const PENDING_BUFFER_KEY = 'bathindabite_pending_buffer_order_v1';
+
+function loadPendingBuffer(phone?: string): PendingBufferOrder | null {
+  if (!phone) return null;
+  try {
+    const raw = localStorage.getItem(PENDING_BUFFER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingBufferOrder;
+    if (parsed?.payload?.customer_phone !== phone) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingBuffer(order: PendingBufferOrder | null) {
+  try {
+    if (!order) {
+      localStorage.removeItem(PENDING_BUFFER_KEY);
+    } else {
+      localStorage.setItem(PENDING_BUFFER_KEY, JSON.stringify(order));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export default function App() {
+  const [session, setSession] = useState<CustomerSession | null>(() => getSavedSession());
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [restaurants, setRestaurants] = useState<Restaurant[]>(SAMPLE_RESTAURANTS);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(SAMPLE_MENU_ITEMS);
+  const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
+
+  const [location, setLocation] = useState<LocationData | null>(() => loadSavedLocation());
+  const [detectingLocation, setDetectingLocation] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [showLocationSheet, setShowLocationSheet] = useState(false);
+
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(null);
+  const [pendingReplaceItem, setPendingReplaceItem] = useState<MenuItem | null>(null);
+  const [showCartSheet, setShowCartSheet] = useState(false);
+  const [activeOrderCount, setActiveOrderCount] = useState(0);
+
+  const [pendingBufferOrder, setPendingBufferOrder] = useState<PendingBufferOrder | null>(() =>
+    loadPendingBuffer(getSavedSession()?.phone)
+  );
+  const [bufferSecondsLeft, setBufferSecondsLeft] = useState<number>(() => {
+    const existing = loadPendingBuffer(getSavedSession()?.phone);
+    return existing ? Math.max(0, Math.ceil((existing.expires_at - Date.now()) / 1000)) : 0;
+  });
+  const [dispatchingBuffer, setDispatchingBuffer] = useState(false);
+  const [dispatchError, setDispatchError] = useState<{ message: string; details?: string } | null>(
+    null
+  );
+  const [cancelledBufferOrder, setCancelledBufferOrder] = useState<PendingBufferOrder | null>(null);
+  const [confirmedOnlineOrder, setConfirmedOnlineOrder] = useState<Order | null>(null);
+  const dispatchLockRef = useRef(false);
+
+  const runGPSDetection = useCallback(async (): Promise<LocationData | null> => {
+    setDetectingLocation(true);
+    setGpsError(null);
+    try {
+      const detected = await detectBathindaLocation();
+      setLocation(detected);
+      setDetectingLocation(false);
+      return detected;
+    } catch {
+      setDetectingLocation(false);
+      setGpsError(
+        'Location permission denied or unavailable. Choose your Bathinda locality below.'
+      );
+      return null;
+    }
+  }, []);
+
+  // Load restaurants & menu items
+  useEffect(() => {
+    void fetchRestaurants().then(setRestaurants);
+    void fetchAllMenuItems().then(setMenuItems);
+  }, []);
+
+  // Auto-trigger GPS detection when logged-in Home screen opens
+  useEffect(() => {
+    if (!session) return;
+    void fetchCustomerProfile(session.phone).then((profile) => {
+      if (profile) setSession(profile);
+    });
+    void runGPSDetection();
+  }, [session?.phone, runGPSDetection]);
+
+  const dispatchPendingOrderToSupabase = useCallback(async (buffered: PendingBufferOrder) => {
+    if (dispatchLockRef.current) return;
+    dispatchLockRef.current = true;
+    setDispatchingBuffer(true);
+    setDispatchError(null);
+
+    try {
+      await createOrder(buffered.payload);
+      savePendingBuffer(null);
+      setPendingBufferOrder(null);
+      setBufferSecondsLeft(0);
+    } catch (err) {
+      if (err instanceof SupabaseOrderError) {
+        const extra = [err.details, err.hint, err.code ? `Code: ${err.code}` : null]
+          .filter(Boolean)
+          .join(' | ');
+        setDispatchError({
+          message: err.message,
+          details: extra || undefined,
+        });
+      } else if (err instanceof Error) {
+        setDispatchError({ message: err.message });
+      } else {
+        setDispatchError({
+          message: 'Unable to send order to Supabase. Please retry.',
+        });
+      }
+    } finally {
+      setDispatchingBuffer(false);
+      dispatchLockRef.current = false;
+    }
+  }, []);
+
+  // Tick 30-second countdown buffer and auto-send to Supabase when it hits 0
+  useEffect(() => {
+    if (!pendingBufferOrder) {
+      setBufferSecondsLeft(0);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((pendingBufferOrder.expires_at - Date.now()) / 1000));
+      setBufferSecondsLeft(remaining);
+      if (remaining === 0 && !dispatchError && !dispatchLockRef.current) {
+        void dispatchPendingOrderToSupabase(pendingBufferOrder);
+      }
+    };
+
+    updateRemaining();
+    const intervalId = window.setInterval(updateRemaining, 250);
+    return () => window.clearInterval(intervalId);
+  }, [pendingBufferOrder, dispatchError, dispatchPendingOrderToSupabase]);
+
+  // Track active order count for bottom nav badge
+  useEffect(() => {
+    if (!session) return;
+    const syncOrderCount = async () => {
+      const orders = await fetchOrdersByPhone(session.phone);
+      const latest = orders[0];
+      const isLatestActive =
+        Boolean(pendingBufferOrder) ||
+        Boolean(
+          latest &&
+            !['delivered', 'completed', 'cancelled'].includes(
+              String(latest.status || '').trim().toLowerCase()
+            )
+        );
+      setActiveOrderCount(isLatestActive ? 1 : 0);
+    };
+    void syncOrderCount();
+    const unsub = subscribeToCustomerOrders(session.phone, () => {
+      void syncOrderCount();
+    });
+    return unsub;
+  }, [session?.phone, pendingBufferOrder]);
+
+  const restaurantMap = useMemo(() => {
+    const map = new Map<string, Restaurant>();
+    restaurants.forEach((r) => {
+      map.set(r.id, r);
+      if (r.restaurant_id) map.set(r.restaurant_id, r);
+    });
+    return map;
+  }, [restaurants]);
+
+  const cartRestaurant = cartRestaurantId ? restaurantMap.get(cartRestaurantId) || null : null;
+  const cartItemCount = cart.reduce((sum, c) => sum + c.quantity, 0);
+  const cartItemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
+
+  const handleAddItem = (item: MenuItem) => {
+    const itemRestaurant = restaurantMap.get(item.restaurant_id);
+    if (itemRestaurant && !itemRestaurant.is_open) return;
+    if (!item.in_stock) return;
+
+    const itemCanonicalId = itemRestaurant?.id || item.restaurant_id;
+    const cartCanonicalId = cartRestaurant?.id || cartRestaurantId;
+
+    if (cart.length > 0 && cartCanonicalId && cartCanonicalId !== itemCanonicalId) {
+      setPendingReplaceItem(item);
+      return;
+    }
+
+    setCartRestaurantId(itemCanonicalId);
+    setCart((prev) => {
+      const existing = prev.find((c) => c.item.id === item.id);
+      if (existing) {
+        return prev.map((c) =>
+          c.item.id === item.id ? { ...c, quantity: c.quantity + 1 } : c
+        );
+      }
+      return [...prev, { item, quantity: 1 }];
+    });
+  };
+
+  const handleDecrementItem = (itemId: string) => {
+    setCart((prev) => {
+      const next = prev
+        .map((c) => (c.item.id === itemId ? { ...c, quantity: c.quantity - 1 } : c))
+        .filter((c) => c.quantity > 0);
+      if (next.length === 0) {
+        setCartRestaurantId(null);
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmReplaceCart = () => {
+    if (!pendingReplaceItem) return;
+    setCart([{ item: pendingReplaceItem, quantity: 1 }]);
+    setCartRestaurantId(pendingReplaceItem.restaurant_id);
+    setPendingReplaceItem(null);
+  };
+
+  const handleClearCart = () => {
+    setCart([]);
+    setCartRestaurantId(null);
+    setShowCartSheet(false);
+  };
+
+  const handleLogout = () => {
+    saveSessionLocally(null);
+    savePendingBuffer(null);
+    setPendingBufferOrder(null);
+    setCancelledBufferOrder(null);
+    setConfirmedOnlineOrder(null);
+    setDispatchError(null);
+    setSession(null);
+    setCart([]);
+    setCartRestaurantId(null);
+    setSelectedRestaurant(null);
+    setActiveTab('home');
+  };
+
+  const selectedRestaurantItems = useMemo(() => {
+    if (!selectedRestaurant) return [];
+    return menuItems.filter(
+      (m) =>
+        m.restaurant_id === selectedRestaurant.id ||
+        Boolean(selectedRestaurant.restaurant_id && m.restaurant_id === selectedRestaurant.restaurant_id)
+    );
+  }, [selectedRestaurant, menuItems]);
+
+  return (
+    <div className="min-h-screen w-full bg-[#E8EAEE]">
+      {/* Strictly Mobile-App-Styled Centered 430px Container */}
+      <div className="max-w-[430px] mx-auto min-h-screen bg-[#F4F5F7] shadow-2xl relative overflow-x-hidden">
+        <OfflineIndicator />
+
+        {!session ? (
+          <LoginScreen
+            onVerified={(verifiedSession) => {
+              setSession(verifiedSession);
+              setActiveTab('home');
+            }}
+          />
+        ) : (
+          <>
+            {/* Active Screen Content */}
+            {selectedRestaurant ? (
+              <RestaurantMenu
+                restaurant={selectedRestaurant}
+                items={selectedRestaurantItems}
+                cart={cart}
+                hasCartItems={cartItemCount > 0}
+                onBack={() => setSelectedRestaurant(null)}
+                onAddItem={handleAddItem}
+                onDecrementItem={handleDecrementItem}
+              />
+            ) : activeTab === 'home' ? (
+              <HomeFeed
+                restaurants={restaurants}
+                menuItems={menuItems}
+                location={location}
+                detectingLocation={detectingLocation}
+                onOpenLocationSheet={() => setShowLocationSheet(true)}
+                onOpenSearch={() => setActiveTab('search')}
+                onSelectRestaurant={(rest) => setSelectedRestaurant(rest)}
+              />
+            ) : activeTab === 'search' ? (
+              <SearchScreen
+                restaurants={restaurants}
+                menuItems={menuItems}
+                cart={cart}
+                onSelectRestaurant={(rest) => setSelectedRestaurant(rest)}
+                onAddItem={handleAddItem}
+                onDecrementItem={handleDecrementItem}
+              />
+            ) : activeTab === 'orders' ? (
+              <OrdersScreen
+                customerPhone={session.phone}
+                pendingBufferOrder={pendingBufferOrder}
+                confirmedOrder={confirmedOnlineOrder}
+                bufferSecondsLeft={bufferSecondsLeft}
+                dispatchingBuffer={dispatchingBuffer}
+                dispatchError={dispatchError}
+                cancelledBufferOrder={cancelledBufferOrder}
+                onCancelBufferOrder={() => {
+                  if (pendingBufferOrder) {
+                    setCancelledBufferOrder(pendingBufferOrder);
+                  }
+                  savePendingBuffer(null);
+                  setPendingBufferOrder(null);
+                  setBufferSecondsLeft(0);
+                  setDispatchError(null);
+                  dispatchLockRef.current = false;
+                }}
+                onRetryBufferDispatch={() => {
+                  if (pendingBufferOrder) {
+                    void dispatchPendingOrderToSupabase(pendingBufferOrder);
+                  }
+                }}
+                onBrowseHome={() => {
+                  setCancelledBufferOrder(null);
+                  setActiveTab('home');
+                }}
+              />
+            ) : (
+              <ProfileScreen
+                session={session}
+                location={location}
+                onUpdateSession={setSession}
+                onOpenLocationSheet={() => setShowLocationSheet(true)}
+                onLogout={handleLogout}
+              />
+            )}
+
+            {/* Floating Bottom Cart Pill right above Bottom Nav Bar */}
+            {cartItemCount > 0 && !showCartSheet && (
+              <div className="fixed bottom-[76px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-40">
+                <button
+                  type="button"
+                  onClick={() => setShowCartSheet(true)}
+                  className="w-full min-h-[52px] rounded-xl bg-[#E23744] text-white px-4 py-3 shadow-lg shadow-[#E23744]/30 flex items-center justify-between active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-center gap-2 text-sm font-extrabold tabular-nums">
+                    <span>
+                      {cartItemCount} {cartItemCount === 1 ? 'Item' : 'Items'}
+                    </span>
+                    <span className="text-white/60">|</span>
+                    <span>₹{cartItemTotal}</span>
+                  </div>
+                  <div className="flex items-center gap-1 text-sm font-extrabold">
+                    <span>View Cart</span>
+                    <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {/* Fixed Bottom Navigation Bar */}
+            <nav
+              aria-label="Primary navigation"
+              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200/80 pb-safe"
+            >
+              <div className="grid grid-cols-4 items-center h-16 px-2">
+                {(
+                  [
+                    { id: 'home', label: 'Home', icon: Home },
+                    { id: 'search', label: 'Search', icon: Search },
+                    { id: 'orders', label: 'Orders', icon: ReceiptText },
+                    { id: 'profile', label: 'Profile', icon: User },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = !selectedRestaurant && activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRestaurant(null);
+                        setActiveTab(tab.id);
+                        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                      }}
+                      className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-colors ${
+                        active ? 'text-[#E23744]' : 'text-neutral-500 hover:text-[#1C1C1C]'
+                      }`}
+                    >
+                      <div className="relative">
+                        <Icon className={`w-5 h-5 ${active ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
+                        {tab.id === 'orders' && activeOrderCount > 0 && (
+                          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E23744] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                            {activeOrderCount}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[11px] tracking-tight ${
+                          active ? 'font-extrabold' : 'font-medium'
+                        }`}
+                      >
+                        {tab.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+
+            {/* Modals & Bottom Sheets */}
+            <LocationSheet
+              isOpen={showLocationSheet}
+              onClose={() => setShowLocationSheet(false)}
+              currentLocation={location}
+              onSaveLocation={(loc) => {
+                setGpsError(null);
+                setLocation(loc);
+              }}
+            />
+
+            <ReplaceCartSheet
+              isOpen={Boolean(pendingReplaceItem)}
+              existingRestaurantName={cartRestaurant?.name || 'another restaurant'}
+              newRestaurantName={
+                pendingReplaceItem
+                  ? restaurantMap.get(pendingReplaceItem.restaurant_id)?.name || 'this restaurant'
+                  : ''
+              }
+              onCancel={() => setPendingReplaceItem(null)}
+              onConfirmReplace={handleConfirmReplaceCart}
+            />
+
+            <CartCheckoutSheet
+              isOpen={showCartSheet}
+              onClose={() => setShowCartSheet(false)}
+              cart={cart}
+              restaurant={cartRestaurant}
+              session={session}
+              location={location}
+              onLocationUpdated={(loc) => setLocation(loc)}
+              onIncrementItem={(itemId) => {
+                const found = cart.find((c) => c.item.id === itemId);
+                if (found) handleAddItem(found.item);
+              }}
+              onDecrementItem={handleDecrementItem}
+              onClearCart={handleClearCart}
+              onStagePendingOrder={(pending, updatedSession) => {
+                setSession(updatedSession);
+                setCancelledBufferOrder(null);
+                setConfirmedOnlineOrder(null);
+                setDispatchError(null);
+                dispatchLockRef.current = false;
+                savePendingBuffer(pending);
+                setPendingBufferOrder(pending);
+                setBufferSecondsLeft(30);
+                setCart([]);
+                setCartRestaurantId(null);
+                setShowCartSheet(false);
+                setSelectedRestaurant(null);
+                setActiveTab('orders');
+              }}
+              onOnlineOrderConfirmed={(confirmedOrder, updatedSession) => {
+                setSession(updatedSession);
+                setCancelledBufferOrder(null);
+                setConfirmedOnlineOrder(confirmedOrder);
+                setDispatchError(null);
+                dispatchLockRef.current = false;
+                savePendingBuffer(null);
+                setPendingBufferOrder(null);
+                setBufferSecondsLeft(0);
+                setCart([]);
+                setCartRestaurantId(null);
+                setShowCartSheet(false);
+                setSelectedRestaurant(null);
+                setActiveTab('orders');
+              }}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,113 @@
+import React, { useEffect, useState } from 'react';
+import { MenuItem } from '../types';
+
+export interface PriceComparisonMetrics {
+  percentLower: number;
+  otherMin: number;
+  otherMax: number;
+  hasExplicitOtherPrice: boolean;
+}
+
+export function getMenuItemPriceMetrics(
+  item: Pick<MenuItem, 'price' | 'other_app_price'>
+): PriceComparisonMetrics {
+  const price = Number(item.price) || 0;
+  const explicitOther =
+    typeof item.other_app_price === 'number' && item.other_app_price > price
+      ? Math.round(item.other_app_price)
+      : null;
+
+  if (explicitOther !== null) {
+    const percentLower = Math.max(
+      1,
+      Math.round(((explicitOther - price) / explicitOther) * 100)
+    );
+    return {
+      percentLower,
+      otherMin: explicitOther,
+      otherMax: explicitOther + 10,
+      hasExplicitOtherPrice: true,
+    };
+  }
+
+  const percentLower = price >= 70 ? 30 : 20;
+  const otherMin = Math.round(price * 1.4);
+  const otherMax = Math.round(price * 1.55);
+
+  return {
+    percentLower,
+    otherMin,
+    otherMax,
+    hasExplicitOtherPrice: false,
+  };
+}
+
+// Shared synchronized 2.5s toggle so all menu item comparison lines crossfade cleanly together
+let currentShowOtherApps = false;
+let sharedTimerId: number | null = null;
+const listeners = new Set<(val: boolean) => void>();
+
+function subscribeComparisonToggle(cb: (val: boolean) => void): () => void {
+  listeners.add(cb);
+
+  if (sharedTimerId === null && typeof window !== 'undefined') {
+    sharedTimerId = window.setInterval(() => {
+      currentShowOtherApps = !currentShowOtherApps;
+      listeners.forEach((listener) => listener(currentShowOtherApps));
+    }, 2500);
+  }
+
+  return () => {
+    listeners.delete(cb);
+    if (listeners.size === 0 && sharedTimerId !== null && typeof window !== 'undefined') {
+      window.clearInterval(sharedTimerId);
+      sharedTimerId = null;
+    }
+  };
+}
+
+function usePriceComparisonToggle(): boolean {
+  const [showOtherApps, setShowOtherApps] = useState<boolean>(currentShowOtherApps);
+
+  useEffect(() => {
+    setShowOtherApps(currentShowOtherApps);
+    return subscribeComparisonToggle(setShowOtherApps);
+  }, []);
+
+  return showOtherApps;
+}
+
+export const PriceComparisonLine: React.FC<{
+  item: Pick<MenuItem, 'price' | 'other_app_price'>;
+}> = ({ item }) => {
+  const showOtherApps = usePriceComparisonToggle();
+  const { percentLower, otherMin, otherMax } = getMenuItemPriceMetrics(item);
+
+  return (
+    <div className="grid items-center overflow-hidden min-h-[18px]" aria-live="off">
+      <span
+        className={`col-start-1 row-start-1 inline-flex items-center gap-1 text-[11.5px] font-bold text-[#D81B60] tabular-nums transition-all duration-300 ease-in-out whitespace-nowrap ${
+          showOtherApps
+            ? 'opacity-0 -translate-y-1 pointer-events-none'
+            : 'opacity-100 translate-y-0'
+        }`}
+      >
+        <span aria-hidden="true">👀</span>
+        <span>Our app: {percentLower}% lower</span>
+      </span>
+
+      <span
+        className={`col-start-1 row-start-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-[#6B7280] tabular-nums transition-all duration-300 ease-in-out whitespace-nowrap ${
+          showOtherApps
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 translate-y-1 pointer-events-none'
+        }`}
+      >
+        <span aria-hidden="true">👀</span>
+        <span>
+          Other apps: ₹{otherMin}~{otherMax}
+        </span>
+      </span>
+    </div>
+  );
+};

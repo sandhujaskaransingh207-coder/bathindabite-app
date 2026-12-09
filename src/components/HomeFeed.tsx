@@ -1,0 +1,471 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bike,
+  ChevronDown,
+  Clock,
+  LocateFixed,
+  MapPin,
+  Search,
+  Sparkles,
+  Star,
+  Tag,
+} from 'lucide-react';
+import { MIND_CATEGORIES } from '../data/bathindaData';
+import { LocationData, MenuItem, Restaurant } from '../types';
+import { LegalFooter } from './LegalFooter';
+import { PWAInstallButton } from './VegBadge';
+
+interface HomeFeedProps {
+  restaurants: Restaurant[];
+  menuItems: MenuItem[];
+  location: LocationData | null;
+  detectingLocation: boolean;
+  onOpenLocationSheet: () => void;
+  onOpenSearch: () => void;
+  onSelectRestaurant: (restaurant: Restaurant) => void;
+}
+
+type FilterKey = 'pure_veg' | 'open_now' | 'rating_4' | 'under_30';
+
+export const HomeFeed: React.FC<HomeFeedProps> = ({
+  restaurants,
+  menuItems,
+  location,
+  detectingLocation,
+  onOpenLocationSheet,
+  onOpenSearch,
+  onSelectRestaurant,
+}) => {
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [activeFilters, setActiveFilters] = useState<Record<FilterKey, boolean>>({
+    pure_veg: false,
+    open_now: false,
+    rating_4: false,
+    under_30: false,
+  });
+
+  const toggleFilter = (key: FilterKey) => {
+    setActiveFilters((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const filteredRestaurants = useMemo(() => {
+    return restaurants.filter((rest) => {
+      if (selectedCategory) {
+        const catLower = selectedCategory.toLowerCase();
+        const matchesCuisine = rest.cuisines.some((c) => c.toLowerCase().includes(catLower));
+        if (!matchesCuisine) return false;
+      }
+      if (activeFilters.pure_veg && !rest.is_pure_veg) return false;
+      if (activeFilters.open_now && !rest.is_open) return false;
+      if (activeFilters.rating_4 && rest.rating < 4.0) return false;
+      if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
+      return true;
+    });
+  }, [restaurants, selectedCategory, activeFilters]);
+
+  const topCategories = MIND_CATEGORIES.slice(0, 4);
+  const bottomCategories = MIND_CATEGORIES.slice(4, 8);
+
+  const comparisonCards = useMemo(() => {
+    const activeList = restaurants.filter((r) => r.is_open);
+    const sourceList = activeList.length > 0 ? activeList : restaurants;
+
+    return sourceList.map((rest) => {
+      const restItems = menuItems.filter(
+        (m) =>
+          m.restaurant_id === rest.id ||
+          Boolean(rest.restaurant_id && m.restaurant_id === rest.restaurant_id)
+      );
+
+      const availableItems = restItems.filter((m) => m.in_stock);
+      const pool = availableItems.length > 0 ? availableItems : restItems;
+
+      const lowestPrice =
+        pool.length > 0
+          ? Math.min(...pool.map((m) => m.price))
+          : rest.starting_price;
+
+      const signatureDish =
+        pool.find((m) => m.is_recommended) || pool[0] || null;
+
+      const itemsWithOtherPrice = pool.filter(
+        (m) => m.other_app_price && m.other_app_price > m.price
+      );
+
+      let percentLower = 35;
+      if (itemsWithOtherPrice.length > 0) {
+        const avgPct =
+          itemsWithOtherPrice.reduce((sum, m) => {
+            const other = m.other_app_price!;
+            return sum + ((other - m.price) / other) * 100;
+          }, 0) / itemsWithOtherPrice.length;
+        percentLower = Math.max(10, Math.round(avgPct));
+      }
+
+      return {
+        restaurant: rest,
+        lowestPrice,
+        signatureDish,
+        percentLower,
+      };
+    });
+  }, [restaurants, menuItems]);
+
+  return (
+    <div className="pb-28">
+      {/* Compact Sticky App Header + Search Trigger */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-neutral-200/70 px-4 pt-3 pb-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onOpenLocationSheet}
+            className="min-h-[44px] flex items-center gap-2 text-left min-w-0 flex-1"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#E23744]/10 text-[#E23744] flex items-center justify-center shrink-0">
+              {detectingLocation ? (
+                <LocateFixed className="w-4 h-4 animate-spin" />
+              ) : (
+                <MapPin className="w-4 h-4 fill-[#E23744]/20" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1">
+                <span className="font-display text-sm font-extrabold text-[#1C1C1C] truncate">
+                  {detectingLocation
+                    ? 'Detecting location...'
+                    : location?.label || 'Model Town Phase 1, Bathinda'}
+                </span>
+                <ChevronDown className="w-4 h-4 text-[#E23744] shrink-0" />
+              </div>
+              <p className="text-[11px] text-neutral-500 truncate">
+                {location?.source === 'gps'
+                  ? 'GPS Pin Active · Bathinda, Punjab'
+                  : 'Tap to detect GPS or change Bathinda area'}
+              </p>
+            </div>
+          </button>
+          <PWAInstallButton variant="compact" />
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className="w-full min-h-[44px] rounded-2xl bg-[#F4F5F7] border border-neutral-200/80 px-3.5 flex items-center gap-2.5 text-left active:bg-neutral-200/60 transition-colors"
+        >
+          <Search className="w-4 h-4 text-[#E23744] shrink-0" />
+          <span className="text-sm text-neutral-500 truncate">
+            Search &apos;Paneer Tikka&apos;, &apos;Momos&apos;, &apos;Burger&apos;...
+          </span>
+        </button>
+      </header>
+
+      {/* Promo Banner Slider */}
+      <section className="pt-4">
+        <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
+          <div className="snap-start shrink-0 w-[86%] rounded-2xl bg-gradient-to-br from-[#E23744] to-[#B91C2A] p-4 text-white shadow-md">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
+              <Tag className="w-3.5 h-3.5" />
+              <span>BathindaBite Promise</span>
+            </div>
+            <h2 className="font-display text-lg font-extrabold leading-snug mt-1.5">
+              Zero Extra Markup — Same Restaurant Menu Prices
+            </h2>
+            <p className="text-xs text-white/85 mt-1">
+              No inflated 30% menu rates. Pay exact dine-in prices across Bathinda.
+            </p>
+          </div>
+
+          <div className="snap-start shrink-0 w-[86%] rounded-2xl bg-gradient-to-br from-[#FF5200] to-[#D94100] p-4 text-white shadow-md">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
+              <Bike className="w-3.5 h-3.5" />
+              <span>Local Rider Support</span>
+            </div>
+            <h2 className="font-display text-lg font-extrabold leading-snug mt-1.5">
+              Flat ₹30 Delivery Paid Direct to Rider
+            </h2>
+            <p className="text-xs text-white/85 mt-1">
+              100% of the ₹30 delivery fee goes straight to Bathinda delivery partners.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* "What's on your mind?" 2-Row Horizontal Scrollable Category Grid */}
+      <section className="pt-5">
+        <div className="px-4 flex items-center justify-between mb-3">
+          <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
+            What&apos;s on your mind?
+          </h2>
+          {selectedCategory && (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory(null)}
+              className="text-xs font-bold text-[#E23744] min-h-[32px] px-2"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto no-scrollbar px-4">
+          <div className="inline-flex flex-col gap-3 min-w-full">
+            {[topCategories, bottomCategories].map((row, rowIndex) => (
+              <div key={rowIndex} className="flex gap-4">
+                {row.map((cat) => {
+                  const isActive = selectedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
+                      }
+                      className="min-w-[78px] flex flex-col items-center gap-1.5 group shrink-0"
+                    >
+                      <div
+                        className={`w-[68px] h-[68px] rounded-full overflow-hidden p-0.5 transition-all ${
+                          isActive
+                            ? 'ring-2 ring-[#E23744] ring-offset-2 scale-105'
+                            : 'ring-1 ring-neutral-200'
+                        }`}
+                      >
+                        <img
+                          src={cat.image}
+                          alt={cat.label}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full rounded-full object-cover"
+                        />
+                      </div>
+                      <span
+                        className={`text-xs whitespace-nowrap ${
+                          isActive
+                            ? 'font-bold text-[#E23744]'
+                            : 'font-medium text-neutral-700'
+                        }`}
+                      >
+                        {cat.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* BathindaBite vs Other Apps: 30-40% Lower Prices Carousel */}
+      {comparisonCards.length > 0 && (
+        <section className="pt-6 pb-2">
+          <div className="px-4 mb-3">
+            <p className="text-[11px] font-extrabold tracking-wider text-[#1C1C1C] uppercase flex items-center gap-1">
+              <span aria-hidden="true">👀</span>
+              <span>BATHINDABITE vs OTHER APPS</span>
+            </p>
+            <h2 className="font-display text-xl font-black tracking-tight text-[#E6007A] leading-tight mt-0.5">
+              30-40% LOWER PRICES
+            </h2>
+          </div>
+
+          <div className="flex gap-3.5 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
+            {comparisonCards.map(({ restaurant, lowestPrice, signatureDish, percentLower }) => (
+              <button
+                key={`cmp-${restaurant.id}`}
+                type="button"
+                onClick={() => onSelectRestaurant(restaurant)}
+                className="snap-start shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden text-left flex flex-col justify-between active:scale-[0.98] transition-transform"
+              >
+                <div>
+                  <div className="relative h-32 w-full bg-neutral-200 overflow-hidden">
+                    <img
+                      src={signatureDish?.image_url || restaurant.image_url}
+                      alt={signatureDish?.name || restaurant.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-1 text-xs font-black tracking-tight text-white tabular-nums">
+                        ITEMS at ₹{lowestPrice}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-display text-sm font-extrabold text-[#1C1C1C] truncate">
+                        {restaurant.name}
+                      </h3>
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#24963F] text-white px-1.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                        {restaurant.rating.toFixed(1)}
+                        <Star className="w-2.5 h-2.5 fill-white" />
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+                      <span className="inline-flex items-center gap-1 font-semibold text-neutral-700 shrink-0 tabular-nums">
+                        <Clock className="w-3 h-3 text-[#24963F]" />
+                        {restaurant.delivery_time}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {signatureDish ? signatureDish.name : restaurant.cuisines[0] || 'Bathinda Special'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-3 pb-3">
+                  <div className="rounded-xl bg-[#FDF2F8] border border-[#E6007A]/20 px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs font-extrabold text-[#E6007A] tabular-nums">
+                    <span aria-hidden="true">👀</span>
+                    <span>Our app: {percentLower}% lower</span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Sticky Filter Chips */}
+      <div className="sticky top-[118px] z-20 bg-[#F4F5F7]/95 backdrop-blur-sm py-3 mt-3 border-b border-neutral-200/50">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-4">
+          {(
+            [
+              { key: 'pure_veg', label: 'Pure Veg' },
+              { key: 'open_now', label: 'Open Now' },
+              { key: 'rating_4', label: '4.0★+' },
+              { key: 'under_30', label: 'Under 30 Mins' },
+            ] as const
+          ).map((chip) => {
+            const active = activeFilters[chip.key];
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => toggleFilter(chip.key)}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                  active
+                    ? 'bg-[#E23744] text-white border-[#E23744] shadow-sm'
+                    : 'bg-white text-[#1C1C1C] border-neutral-200 hover:bg-neutral-50'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Restaurant Cards Feed */}
+      <section className="px-4 pt-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
+            {selectedCategory
+              ? `${selectedCategory} in Bathinda`
+              : 'Explore all restaurants'}
+          </h2>
+          <span className="text-xs font-medium text-neutral-500 tabular-nums">
+            {filteredRestaurants.length} places
+          </span>
+        </div>
+
+        {filteredRestaurants.length === 0 ? (
+          <div className="rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
+            <Sparkles className="w-8 h-8 text-neutral-400 mx-auto" />
+            <p className="font-display font-bold text-[#1C1C1C]">
+              No matching kitchens right now
+            </p>
+            <p className="text-xs text-neutral-500">
+              Try clearing a filter or exploring another Bathinda dish category.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategory(null);
+                setActiveFilters({
+                  pure_veg: false,
+                  open_now: false,
+                  rating_4: false,
+                  under_30: false,
+                });
+              }}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#E23744] text-white text-xs font-bold"
+            >
+              Reset Filters
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filteredRestaurants.map((rest) => (
+              <button
+                key={rest.id}
+                type="button"
+                onClick={() => onSelectRestaurant(rest)}
+                className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-[0.99] transition-transform block"
+              >
+                {/* 16:9 Cover Image */}
+                <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
+                  <img
+                    src={rest.image_url}
+                    alt={rest.name}
+                    referrerPolicy="no-referrer"
+                    className={`w-full h-full object-cover ${
+                      !rest.is_open ? 'grayscale opacity-75' : ''
+                    }`}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+
+                  {!rest.is_open && (
+                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                      <span className="px-4 py-1.5 rounded-xl bg-[#1C1C1C]/90 text-white text-xs font-extrabold tracking-widest uppercase">
+                        Closed
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                    <span className="text-sm font-extrabold tracking-tight tabular-nums">
+                      Items at ₹{rest.starting_price}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm">
+                      <Clock className="w-3 h-3 text-[#24963F]" />
+                      {rest.delivery_time}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Card Details */}
+                <div className="p-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
+                        {rest.name}
+                      </h3>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
+                      {rest.rating.toFixed(1)}
+                      <Star className="w-3 h-3 fill-white" />
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
+                    <p className="truncate">
+                      {rest.cuisines.join(' · ')}
+                      {rest.is_pure_veg ? ' · Pure Veg' : ''}
+                    </p>
+                    <span className="shrink-0 font-medium text-neutral-600">
+                      {rest.locality}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <LegalFooter />
+    </div>
+  );
+};

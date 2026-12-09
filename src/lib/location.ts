@@ -1,0 +1,173 @@
+import { BATHINDA_LOCALITIES } from '../data/bathindaData';
+import { LocationData } from '../types';
+
+const LOCATION_STORAGE_KEY = 'bathindabite_location_v1';
+
+export const BATHINDA_CENTER = {
+  lat: 30.2110,
+  lng: 74.9455,
+};
+
+export const LOCALITY_COORDS: Record<string, { lat: number; lng: number }> = {
+  'Model Town Phase 1': { lat: 30.2072, lng: 74.9565 },
+  'Model Town Phase 2': { lat: 30.2015, lng: 74.9628 },
+  'Model Town Phase 3': { lat: 30.1972, lng: 74.9694 },
+  'Ajit Road': { lat: 30.2134, lng: 74.9502 },
+  'Bibiwala Road': { lat: 30.2238, lng: 74.9608 },
+  'Goniana Road': { lat: 30.2312, lng: 74.9438 },
+  'Bhagu Road': { lat: 30.2036, lng: 74.9488 },
+  'Power House Road': { lat: 30.2185, lng: 74.9542 },
+  'Thermal Colony': { lat: 30.2368, lng: 74.9315 },
+  'Green City': { lat: 30.1905, lng: 74.9512 },
+};
+
+export function loadSavedLocation(): LocationData | null {
+  try {
+    const raw = localStorage.getItem(LOCATION_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as LocationData;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocation(loc: LocationData): void {
+  try {
+    localStorage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(loc));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function matchBathindaLocality(text: string): string {
+  const lower = text.toLowerCase();
+  const matched = BATHINDA_LOCALITIES.find((loc) => lower.includes(loc.toLowerCase()));
+  if (matched) return matched;
+  if (lower.includes('model town')) return 'Model Town Phase 1';
+  if (lower.includes('ajit')) return 'Ajit Road';
+  if (lower.includes('bibiwala')) return 'Bibiwala Road';
+  if (lower.includes('goniana')) return 'Goniana Road';
+  if (lower.includes('bhagu')) return 'Bhagu Road';
+  if (lower.includes('power house')) return 'Power House Road';
+  if (lower.includes('thermal')) return 'Thermal Colony';
+  if (lower.includes('green city')) return 'Green City';
+  return 'Model Town Phase 1';
+}
+
+export async function reverseGeocodeBathinda(
+  lat: number,
+  lon: number
+): Promise<{
+  label: string;
+  streetAddress: string;
+  fullAddress: string;
+  locality: string;
+}> {
+  const roundedLat = Number(lat.toFixed(6));
+  const roundedLon = Number(lon.toFixed(6));
+
+  let label = 'Bathinda, Punjab';
+  let streetAddress = `Pin (${roundedLat}, ${roundedLon}), Bathinda`;
+  let fullAddress = `GPS Pin (${roundedLat}, ${roundedLon}), Bathinda, Punjab`;
+  let locality = 'Model Town Phase 1';
+
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${roundedLat}&lon=${roundedLon}&zoom=18&addressdetails=1`,
+      {
+        headers: {
+          Accept: 'application/json',
+        },
+      }
+    );
+
+    if (res.ok) {
+      const data = await res.json();
+      const addr = data?.address || {};
+      const neighbourhood =
+        addr.neighbourhood ||
+        addr.suburb ||
+        addr.residential ||
+        addr.quarter ||
+        addr.road ||
+        addr.village ||
+        'Model Town';
+      const city = addr.city || addr.town || addr.state_district || 'Bathinda';
+
+      const streetParts = [
+        addr.house_number,
+        addr.road,
+        addr.neighbourhood || addr.suburb || addr.residential || addr.quarter,
+        city,
+        addr.postcode,
+      ].filter(Boolean);
+
+      label = `${neighbourhood}, ${city}`;
+      streetAddress =
+        streetParts.length > 0
+          ? streetParts.join(', ')
+          : data?.display_name || `${neighbourhood}, ${city}`;
+      fullAddress = data?.display_name || streetAddress;
+      locality = matchBathindaLocality(`${neighbourhood} ${fullAddress}`);
+    }
+  } catch {
+    // Keep clean coordinate-backed Bathinda fallback if Nominatim fails offline
+  }
+
+  return { label, streetAddress, fullAddress, locality };
+}
+
+export async function getCurrentGPSPosition(): Promise<{ lat: number; lng: number }> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    throw new Error('GPS location is not supported on this device.');
+  }
+
+  const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 9000,
+      maximumAge: 30000,
+    });
+  });
+
+  return {
+    lat: Number(position.coords.latitude.toFixed(6)),
+    lng: Number(position.coords.longitude.toFixed(6)),
+  };
+}
+
+export async function detectBathindaLocation(): Promise<LocationData> {
+  const { lat, lng } = await getCurrentGPSPosition();
+  const mapsLink = `https://www.google.com/maps?q=${lat},${lng}`;
+  const geo = await reverseGeocodeBathinda(lat, lng);
+
+  const locationData: LocationData = {
+    label: geo.label,
+    full_address: geo.streetAddress || geo.fullAddress,
+    locality: geo.locality,
+    latitude: lat,
+    longitude: lng,
+    maps_link: mapsLink,
+    source: 'gps',
+    updated_at: new Date().toISOString(),
+  };
+
+  saveLocation(locationData);
+  return locationData;
+}
+
+export function setManualBathindaLocality(locality: string): LocationData {
+  const coords = LOCALITY_COORDS[locality] || BATHINDA_CENTER;
+  const locationData: LocationData = {
+    label: `${locality}, Bathinda`,
+    full_address: `${locality}, Bathinda, Punjab 151001`,
+    locality,
+    latitude: coords.lat,
+    longitude: coords.lng,
+    maps_link: `https://www.google.com/maps?q=${coords.lat},${coords.lng}`,
+    source: 'manual',
+    updated_at: new Date().toISOString(),
+  };
+  saveLocation(locationData);
+  return locationData;
+}
