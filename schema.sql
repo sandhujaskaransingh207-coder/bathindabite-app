@@ -26,6 +26,8 @@ create table if not exists public.restaurants (
   min_order integer not null default 99,
   is_pure_veg boolean not null default false,
   starting_price integer not null default 99,
+  latitude double precision,
+  longitude double precision,
   created_at timestamptz not null default now()
 );
 
@@ -61,7 +63,9 @@ create table if not exists public.orders (
   items jsonb not null default '[]'::jsonb,
   item_total integer not null,
   delivery_fee integer not null default 30,
-  platform_fee integer not null default 5,
+  distance_km double precision,
+  platform_fee integer not null default 18,
+  delivery_tip integer not null default 0,
   grand_total integer not null,
   total_amount integer,
   payout integer,

@@ -95,7 +95,9 @@ export default function App() {
   );
   const [cancelledBufferOrder, setCancelledBufferOrder] = useState<PendingBufferOrder | null>(null);
   const [confirmedOnlineOrder, setConfirmedOnlineOrder] = useState<Order | null>(null);
+  const [showCartBar, setShowCartBar] = useState(true);
   const dispatchLockRef = useRef(false);
+  const lastScrollYRef = useRef(0);
 
   const runGPSDetection = useCallback(async (): Promise<LocationData | null> => {
     setDetectingLocation(true);
@@ -120,13 +122,15 @@ export default function App() {
     void fetchAllMenuItems().then(setMenuItems);
   }, []);
 
-  // Auto-trigger GPS detection when logged-in Home screen opens
+  // Restore saved customer profile and only auto-detect GPS if no location is saved yet
   useEffect(() => {
     if (!session) return;
     void fetchCustomerProfile(session.phone).then((profile) => {
       if (profile) setSession(profile);
     });
-    void runGPSDetection();
+    if (!loadSavedLocation()) {
+      void runGPSDetection();
+    }
   }, [session?.phone, runGPSDetection]);
 
   const dispatchPendingOrderToSupabase = useCallback(async (buffered: PendingBufferOrder) => {
@@ -218,6 +222,39 @@ export default function App() {
   const cartItemCount = cart.reduce((sum, c) => sum + c.quantity, 0);
   const cartItemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
 
+  // Track vertical scroll direction to hide View Cart bar while scrolling down and reveal immediately on scroll up
+  useEffect(() => {
+    lastScrollYRef.current = Math.max(0, window.scrollY);
+    const handleScroll = () => {
+      const currentScrollY = Math.max(0, window.scrollY);
+      const lastScrollY = lastScrollYRef.current;
+
+      if (currentScrollY <= 16) {
+        setShowCartBar(true);
+        lastScrollYRef.current = currentScrollY;
+        return;
+      }
+
+      if (currentScrollY > lastScrollY + 8) {
+        setShowCartBar(false);
+        lastScrollYRef.current = currentScrollY;
+      } else if (currentScrollY < lastScrollY - 3) {
+        setShowCartBar(true);
+        lastScrollYRef.current = currentScrollY;
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // Immediately reveal View Cart bar whenever cart items are added/updated or views switch
+  useEffect(() => {
+    if (cartItemCount > 0) {
+      setShowCartBar(true);
+    }
+  }, [cartItemCount, cartItemTotal]);
+
   const handleAddItem = (item: MenuItem) => {
     const itemRestaurant = restaurantMap.get(item.restaurant_id);
     if (itemRestaurant && !itemRestaurant.is_open) return;
@@ -231,6 +268,7 @@ export default function App() {
       return;
     }
 
+    setShowCartBar(true);
     setCartRestaurantId(itemCanonicalId);
     setCart((prev) => {
       const existing = prev.find((c) => c.item.id === item.id);
@@ -244,6 +282,7 @@ export default function App() {
   };
 
   const handleDecrementItem = (itemId: string) => {
+    setShowCartBar(true);
     setCart((prev) => {
       const next = prev
         .map((c) => (c.item.id === itemId ? { ...c, quantity: c.quantity - 1 } : c))
@@ -257,6 +296,7 @@ export default function App() {
 
   const handleConfirmReplaceCart = () => {
     if (!pendingReplaceItem) return;
+    setShowCartBar(true);
     setCart([{ item: pendingReplaceItem, quantity: 1 }]);
     setCartRestaurantId(pendingReplaceItem.restaurant_id);
     setPendingReplaceItem(null);
@@ -293,8 +333,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full bg-[#E8EAEE]">
-      {/* Strictly Mobile-App-Styled Centered 430px Container */}
-      <div className="max-w-[430px] mx-auto min-h-screen bg-[#F4F5F7] shadow-2xl relative overflow-x-hidden">
+      {/* Strictly Mobile-App-Styled Centered Container */}
+      <div className="max-w-md mx-auto w-full min-h-screen bg-[#F4F5F7] shadow-2xl relative overflow-x-clip">
         <OfflineIndicator />
 
         {!session ? (
@@ -313,7 +353,11 @@ export default function App() {
                 items={selectedRestaurantItems}
                 cart={cart}
                 hasCartItems={cartItemCount > 0}
-                onBack={() => setSelectedRestaurant(null)}
+                isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
+                onBack={() => {
+                  setSelectedRestaurant(null);
+                  setShowCartBar(true);
+                }}
                 onAddItem={handleAddItem}
                 onDecrementItem={handleDecrementItem}
               />
@@ -375,9 +419,15 @@ export default function App() {
               />
             )}
 
-            {/* Floating Bottom Cart Pill right above Bottom Nav Bar */}
+            {/* Scroll-Direction Smart Floating View Cart Bar */}
             {cartItemCount > 0 && !showCartSheet && (
-              <div className="fixed bottom-[76px] left-1/2 -translate-x-1/2 w-full max-w-[430px] px-3 z-40">
+              <div
+                className={`fixed left-3 right-3 bottom-[72px] z-40 mx-auto max-w-[424px] transition-all duration-200 ease-out ${
+                  showCartBar
+                    ? 'translate-y-0 opacity-100 pointer-events-auto'
+                    : 'translate-y-24 opacity-0 pointer-events-none'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => setShowCartSheet(true)}
@@ -398,10 +448,10 @@ export default function App() {
               </div>
             )}
 
-            {/* Fixed Bottom Navigation Bar */}
+            {/* Rock-Solid Fixed Bottom Navigation Bar */}
             <nav
               aria-label="Primary navigation"
-              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200/80 pb-safe"
+              className="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
             >
               <div className="grid grid-cols-4 items-center h-16 px-2">
                 {(
@@ -421,6 +471,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedRestaurant(null);
                         setActiveTab(tab.id);
+                        setShowCartBar(true);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                       }}
                       className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-colors ${

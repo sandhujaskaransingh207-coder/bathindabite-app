@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   LocateFixed,
@@ -34,14 +34,32 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
+  useEffect(() => {
+    setName(session.name || 'Bathinda Foodie');
+    if (session.saved_address) {
+      setSavedAddress(session.saved_address);
+    } else if (location?.full_address) {
+      setSavedAddress(location.full_address);
+    }
+  }, [session.name, session.saved_address, location?.full_address]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    const nextAddress = savedAddress.trim();
+    const prevLandmark = (session.house_landmark || '').trim();
+    const keepLandmark =
+      prevLandmark && nextAddress.toLowerCase().startsWith(prevLandmark.toLowerCase())
+        ? prevLandmark
+        : '';
+
     const updated: CustomerSession = {
       ...session,
       name: name.trim() || 'Bathinda Foodie',
-      saved_address: savedAddress.trim(),
+      saved_address: nextAddress,
+      house_landmark: keepLandmark,
       locality: location?.locality || session.locality || 'Model Town Phase 1',
+      is_logged_in: true,
     };
     await upsertCustomerProfile(updated);
     onUpdateSession(updated);
@@ -51,7 +69,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen pb-28">
+    <div className="min-h-screen pb-32">
       <header className="bg-white border-b border-neutral-200/70 px-4 py-4">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-[#E23744] text-white flex items-center justify-center shrink-0 shadow-sm">

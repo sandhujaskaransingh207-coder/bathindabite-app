@@ -67,7 +67,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   }, [query, restaurants, menuItems]);
 
   return (
-    <div className="min-h-screen pb-28">
+    <div className="min-h-screen pb-32">
       <div className="sticky top-0 z-30 bg-white border-b border-neutral-200/70 px-4 py-3">
         <div className="flex items-center rounded-2xl bg-[#F4F5F7] border border-neutral-200 px-3.5 min-h-[48px] focus-within:border-[#E23744] focus-within:bg-white transition-colors">
           <Search className="w-4 h-4 text-[#E23744] shrink-0" />

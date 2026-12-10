@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Bike,
   ChevronDown,
   Clock,
   LocateFixed,
@@ -63,9 +62,6 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     });
   }, [restaurants, selectedCategory, activeFilters]);
 
-  const topCategories = MIND_CATEGORIES.slice(0, 4);
-  const bottomCategories = MIND_CATEGORIES.slice(4, 8);
-
   const comparisonCards = useMemo(() => {
     const activeList = restaurants.filter((r) => r.is_open);
     const sourceList = activeList.length > 0 ? activeList : restaurants;
@@ -112,7 +108,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   }, [restaurants, menuItems]);
 
   return (
-    <div className="pb-28">
+    <div className="pb-32 max-w-md mx-auto w-full">
       {/* Compact Sticky App Header + Search Trigger */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-neutral-200/70 px-4 pt-3 pb-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -159,40 +155,25 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         </button>
       </header>
 
-      {/* Promo Banner Slider */}
-      <section className="pt-4">
-        <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
-          <div className="snap-start shrink-0 w-[86%] rounded-2xl bg-gradient-to-br from-[#E23744] to-[#B91C2A] p-4 text-white shadow-md">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
-              <Tag className="w-3.5 h-3.5" />
-              <span>BathindaBite Promise</span>
-            </div>
-            <h2 className="font-display text-lg font-extrabold leading-snug mt-1.5">
-              Zero Extra Markup — Same Restaurant Menu Prices
-            </h2>
-            <p className="text-xs text-white/85 mt-1">
-              No inflated 30% menu rates. Pay exact dine-in prices across Bathinda.
-            </p>
+      {/* Single Full-Width BathindaBite Promise Banner */}
+      <section className="px-4 pt-4">
+        <div className="w-full rounded-2xl bg-gradient-to-br from-[#E23744] to-[#B91C2A] p-4 text-white shadow-md">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
+            <Tag className="w-3.5 h-3.5" />
+            <span>BathindaBite Promise</span>
           </div>
-
-          <div className="snap-start shrink-0 w-[86%] rounded-2xl bg-gradient-to-br from-[#FF5200] to-[#D94100] p-4 text-white shadow-md">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
-              <Bike className="w-3.5 h-3.5" />
-              <span>Local Rider Support</span>
-            </div>
-            <h2 className="font-display text-lg font-extrabold leading-snug mt-1.5">
-              Flat ₹30 Delivery Paid Direct to Rider
-            </h2>
-            <p className="text-xs text-white/85 mt-1">
-              100% of the ₹30 delivery fee goes straight to Bathinda delivery partners.
-            </p>
-          </div>
+          <h2 className="font-display text-lg font-extrabold leading-snug mt-1.5">
+            Zero Extra Markup — Same Restaurant Menu Prices
+          </h2>
+          <p className="text-xs text-white/85 mt-1">
+            No inflated 30% menu rates. Pay exact dine-in prices across Bathinda.
+          </p>
         </div>
       </section>
 
-      {/* "What's on your mind?" 2-Row Horizontal Scrollable Category Grid */}
-      <section className="pt-5">
-        <div className="px-4 flex items-center justify-between mb-3">
+      {/* "What's on your mind?" Balanced 4-Column Category Grid */}
+      <section className="px-4 pt-5">
+        <div className="flex items-center justify-between mb-3">
           <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
             What&apos;s on your mind?
           </h2>
@@ -207,50 +188,44 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           )}
         </div>
 
-        <div className="overflow-x-auto no-scrollbar px-4">
-          <div className="inline-flex flex-col gap-3 min-w-full">
-            {[topCategories, bottomCategories].map((row, rowIndex) => (
-              <div key={rowIndex} className="flex gap-4">
-                {row.map((cat) => {
-                  const isActive = selectedCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
-                      }
-                      className="min-w-[78px] flex flex-col items-center gap-1.5 group shrink-0"
-                    >
-                      <div
-                        className={`w-[68px] h-[68px] rounded-full overflow-hidden p-0.5 transition-all ${
-                          isActive
-                            ? 'ring-2 ring-[#E23744] ring-offset-2 scale-105'
-                            : 'ring-1 ring-neutral-200'
-                        }`}
-                      >
-                        <img
-                          src={cat.image}
-                          alt={cat.label}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full rounded-full object-cover"
-                        />
-                      </div>
-                      <span
-                        className={`text-xs whitespace-nowrap ${
-                          isActive
-                            ? 'font-bold text-[#E23744]'
-                            : 'font-medium text-neutral-700'
-                        }`}
-                      >
-                        {cat.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+        <div className="grid grid-cols-4 gap-x-2 gap-y-3.5 w-full">
+          {MIND_CATEGORIES.map((cat) => {
+            const isActive = selectedCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() =>
+                  setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
+                }
+                className="flex flex-col items-center gap-1.5 group w-full min-w-0"
+              >
+                <div
+                  className={`w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-full overflow-hidden p-0.5 transition-all ${
+                    isActive
+                      ? 'ring-2 ring-[#E23744] ring-offset-2 scale-105'
+                      : 'ring-1 ring-neutral-200'
+                  }`}
+                >
+                  <img
+                    src={cat.image}
+                    alt={cat.label}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full rounded-full object-cover"
+                  />
+                </div>
+                <span
+                  className={`text-xs text-center truncate w-full ${
+                    isActive
+                      ? 'font-bold text-[#E23744]'
+                      : 'font-medium text-neutral-700'
+                  }`}
+                >
+                  {cat.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 

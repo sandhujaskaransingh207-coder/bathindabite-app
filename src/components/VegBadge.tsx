@@ -82,7 +82,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'card' }> = ({
 
       {showIOSGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-[2px]"
           onClick={() => setShowIOSGuide(false)}
         >
           <div

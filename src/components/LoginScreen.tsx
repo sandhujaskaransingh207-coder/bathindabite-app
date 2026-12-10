@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, MessageSquareText, ShieldCheck, UtensilsCrossed } from 'lucide-react';
-import { supabase, upsertCustomerProfile } from '../lib/supabase';
+import { fetchCustomerProfile, supabase, upsertCustomerProfile } from '../lib/supabase';
 import { CustomerSession } from '../types';
 
 interface LoginScreenProps {
@@ -90,12 +90,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onVerified }) => {
       return;
     }
 
+    const existingProfile = await fetchCustomerProfile(phone);
+
     const session: CustomerSession = {
       phone,
-      name: 'Bathinda Foodie',
-      saved_address: '',
-      locality: 'Model Town Phase 1',
+      name: existingProfile?.name || 'Bathinda Foodie',
+      saved_address: existingProfile?.saved_address || '',
+      house_landmark: existingProfile?.house_landmark || '',
+      locality: existingProfile?.locality || 'Model Town Phase 1',
       verified_at: new Date().toISOString(),
+      is_logged_in: true,
     };
 
     await upsertCustomerProfile(session);

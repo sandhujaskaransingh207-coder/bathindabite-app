@@ -25,6 +25,8 @@ export interface Restaurant {
   is_pure_veg: boolean;
   starting_price: number;
   delivery_minutes_max: number;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface MenuItem {
@@ -72,7 +74,9 @@ export interface Order {
   items?: OrderItemSnapshot[];
   item_total: number;
   delivery_fee: number;
+  distance_km?: number | null;
   platform_fee: number;
+  delivery_tip?: number;
   grand_total: number;
   total_amount?: number;
   payout?: number;
@@ -88,8 +92,10 @@ export interface CustomerSession {
   phone: string;
   name: string;
   saved_address: string;
+  house_landmark?: string;
   locality: string;
   verified_at: string;
+  is_logged_in?: boolean;
 }
 
 export interface LocationData {

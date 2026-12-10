@@ -80,7 +80,7 @@ export const LegalFooter: React.FC = () => {
 
       {selectedMeta && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px]"
           onClick={() => setActiveDoc(null)}
         >
           <div

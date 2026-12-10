@@ -40,7 +40,18 @@ export function getSavedSession(): CustomerSession | null {
   try {
     const raw = localStorage.getItem(LOCAL_CUSTOMER_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as CustomerSession;
+    const parsed = JSON.parse(raw) as Partial<CustomerSession>;
+    const cleanPhone = String(parsed?.phone || '').replace(/\D/g, '');
+    if (cleanPhone.length !== 10 || parsed?.is_logged_in === false) return null;
+    return {
+      phone: cleanPhone,
+      name: parsed.name?.trim() || 'Bathinda Foodie',
+      saved_address: parsed.saved_address || '',
+      house_landmark: parsed.house_landmark || '',
+      locality: parsed.locality || 'Model Town Phase 1',
+      verified_at: parsed.verified_at || new Date().toISOString(),
+      is_logged_in: true,
+    };
   } catch {
     return null;
   }
@@ -51,7 +62,13 @@ export function saveSessionLocally(session: CustomerSession | null) {
     if (!session) {
       localStorage.removeItem(LOCAL_CUSTOMER_KEY);
     } else {
-      localStorage.setItem(LOCAL_CUSTOMER_KEY, JSON.stringify(session));
+      localStorage.setItem(
+        LOCAL_CUSTOMER_KEY,
+        JSON.stringify({
+          ...session,
+          is_logged_in: true,
+        })
+      );
     }
   } catch {
     // ignore
@@ -62,15 +79,45 @@ export async function upsertCustomerProfile(customer: {
   phone: string;
   name: string;
   saved_address: string;
+  house_landmark?: string;
   locality: string;
 }): Promise<void> {
   const existing = getSavedSession();
+  const isSameUser = existing?.phone === customer.phone;
+
+  const resolvedName =
+    customer.name && customer.name !== 'Bathinda Foodie'
+      ? customer.name
+      : isSameUser && existing?.name
+        ? existing.name
+        : customer.name || 'Bathinda Foodie';
+
+  const resolvedAddress =
+    customer.saved_address?.trim()
+      ? customer.saved_address
+      : isSameUser && existing?.saved_address
+        ? existing.saved_address
+        : '';
+
+  const resolvedLandmark =
+    customer.house_landmark !== undefined
+      ? customer.house_landmark
+      : isSameUser
+        ? existing?.house_landmark || ''
+        : '';
+
+  const resolvedLocality =
+    customer.locality || (isSameUser ? existing?.locality : '') || 'Model Town Phase 1';
+
   saveSessionLocally({
     phone: customer.phone,
-    name: customer.name || existing?.name || 'Bathinda Foodie',
-    saved_address: customer.saved_address ?? existing?.saved_address ?? '',
-    locality: customer.locality || existing?.locality || 'Model Town Phase 1',
-    verified_at: existing?.verified_at || new Date().toISOString(),
+    name: resolvedName,
+    saved_address: resolvedAddress,
+    house_landmark: resolvedLandmark,
+    locality: resolvedLocality,
+    verified_at:
+      (isSameUser ? existing?.verified_at : undefined) || new Date().toISOString(),
+    is_logged_in: true,
   });
 
   if (!supabase) return;
@@ -78,9 +125,9 @@ export async function upsertCustomerProfile(customer: {
     await supabase.from('customers').upsert(
       {
         phone: customer.phone,
-        name: customer.name || 'Bathinda Foodie',
-        saved_address: customer.saved_address || '',
-        locality: customer.locality || 'Model Town Phase 1',
+        name: resolvedName,
+        saved_address: resolvedAddress,
+        locality: resolvedLocality,
       },
       { onConflict: 'phone' }
     );
@@ -91,7 +138,8 @@ export async function upsertCustomerProfile(customer: {
 
 export async function fetchCustomerProfile(phone: string): Promise<CustomerSession | null> {
   const local = getSavedSession();
-  if (!supabase) return local;
+  const matchingLocal = local?.phone === phone ? local : null;
+  if (!supabase) return matchingLocal;
 
   try {
     const { data, error } = await supabase
@@ -100,19 +148,27 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
       .eq('phone', phone)
       .maybeSingle();
 
-    if (error || !data) return local;
+    if (error || !data) return matchingLocal;
+
+    const mergedName =
+      data.name && data.name !== 'Bathinda Foodie'
+        ? data.name
+        : matchingLocal?.name || data.name || 'Bathinda Foodie';
 
     const merged: CustomerSession = {
       phone: data.phone,
-      name: data.name || local?.name || 'Bathinda Foodie',
-      saved_address: data.saved_address || local?.saved_address || '',
-      locality: data.locality || local?.locality || 'Model Town Phase 1',
-      verified_at: local?.verified_at || data.created_at || new Date().toISOString(),
+      name: mergedName,
+      saved_address: matchingLocal?.saved_address || data.saved_address || '',
+      house_landmark: matchingLocal?.house_landmark || '',
+      locality: matchingLocal?.locality || data.locality || 'Model Town Phase 1',
+      verified_at:
+        matchingLocal?.verified_at || data.created_at || new Date().toISOString(),
+      is_logged_in: true,
     };
     saveSessionLocally(merged);
     return merged;
   } catch {
-    return local;
+    return matchingLocal;
   }
 }
 
@@ -148,6 +204,14 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
         is_pure_veg: Boolean(row.is_pure_veg),
         starting_price: Number(row.starting_price) || sampleMatch?.starting_price || 99,
         delivery_minutes_max: maxMin,
+        latitude:
+          row.latitude != null && Number.isFinite(Number(row.latitude))
+            ? Number(row.latitude)
+            : null,
+        longitude:
+          row.longitude != null && Number.isFinite(Number(row.longitude))
+            ? Number(row.longitude)
+            : null,
       };
     });
   } catch {
@@ -224,6 +288,8 @@ export async function createOrder(
     order_id: generatedOrderId,
     items_json: normalizedItems,
     items: normalizedItems,
+    distance_km: payload.distance_km ?? null,
+    delivery_tip: payload.delivery_tip ?? 0,
     total_amount: payload.grand_total,
     payout: payload.item_total,
     razorpay_payment_id: payload.razorpay_payment_id ?? null,
@@ -249,7 +315,9 @@ export async function createOrder(
         items: normalizedItems,
         item_total: payload.item_total,
         delivery_fee: payload.delivery_fee,
+        distance_km: payload.distance_km ?? null,
         platform_fee: payload.platform_fee,
+        delivery_tip: payload.delivery_tip ?? 0,
         grand_total: payload.grand_total,
         total_amount: payload.grand_total,
         payout: payload.item_total,

@@ -19,6 +19,7 @@ interface RestaurantMenuProps {
   items: MenuItem[];
   cart: CartItem[];
   hasCartItems: boolean;
+  isCartBarVisible?: boolean;
   onBack: () => void;
   onAddItem: (item: MenuItem) => void;
   onDecrementItem: (itemId: string) => void;
@@ -31,6 +32,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   items,
   cart,
   hasCartItems,
+  isCartBarVisible,
   onBack,
   onAddItem,
   onDecrementItem,
@@ -456,8 +458,8 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       {/* Category Jump Floating Black Pill Button */}
       {sections.length > 0 && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 w-full max-w-[430px] px-4 pointer-events-none z-30 ${
-            hasCartItems ? 'bottom-[138px]' : 'bottom-[82px]'
+          className={`fixed left-0 right-0 mx-auto w-full max-w-[430px] px-4 pointer-events-none z-30 transition-all duration-200 ease-out ${
+            (isCartBarVisible ?? hasCartItems) ? 'bottom-[136px]' : 'bottom-[80px]'
           }`}
         >
           <div className="flex justify-end">
@@ -476,7 +478,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       {/* Zomato-Style Category Jump Popup */}
       {showCategoryPopup && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 backdrop-blur-[1px]"
           onClick={() => setShowCategoryPopup(false)}
         >
           <div

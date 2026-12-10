@@ -1,7 +1,9 @@
 import { MenuItem, Restaurant } from '../types';
 
 export const DELIVERY_FEE = 30;
-export const PLATFORM_FEE = 5;
+export const PLATFORM_BASE_FEE = 15;
+export const PACKAGING_GOVT_FEE = 3;
+export const PLATFORM_FEE = PLATFORM_BASE_FEE + PACKAGING_GOVT_FEE;
 
 export const BATHINDA_LOCALITIES = [
   'Model Town Phase 1',
@@ -49,6 +51,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: false,
     starting_price: 110,
     delivery_minutes_max: 30,
+    latitude: 30.2072,
+    longitude: 74.9565,
   },
   {
     id: 'rest-chaap',
@@ -63,6 +67,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: true,
     starting_price: 99,
     delivery_minutes_max: 25,
+    latitude: 30.2134,
+    longitude: 74.9502,
   },
   {
     id: 'rest-pizza',
@@ -77,6 +83,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: true,
     starting_price: 129,
     delivery_minutes_max: 30,
+    latitude: 30.2238,
+    longitude: 74.9608,
   },
   {
     id: 'rest-momos',
@@ -91,6 +99,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: false,
     starting_price: 79,
     delivery_minutes_max: 24,
+    latitude: 30.2312,
+    longitude: 74.9438,
   },
   {
     id: 'rest-burger',
@@ -105,6 +115,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: false,
     starting_price: 89,
     delivery_minutes_max: 28,
+    latitude: 30.2185,
+    longitude: 74.9542,
   },
   {
     id: 'rest-rasoi',
@@ -119,6 +131,8 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     is_pure_veg: true,
     starting_price: 90,
     delivery_minutes_max: 35,
+    latitude: 30.2036,
+    longitude: 74.9488,
   },
 ];
 

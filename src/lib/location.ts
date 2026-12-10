@@ -171,3 +171,98 @@ export function setManualBathindaLocality(locality: string): LocationData {
   saveLocation(locationData);
   return locationData;
 }
+
+export function calculateHaversineKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+export function computeTieredDeliveryFee(distanceKm: number): number {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 3) {
+    return Math.max(25, Math.round(Math.max(0, distanceKm) * 10));
+  }
+  return Math.round(3 * 10 + (distanceKm - 3) * 9.5);
+}
+
+export function estimateRoadDistanceKmFallback(
+  restLat: number,
+  restLng: number,
+  custLat: number,
+  custLng: number
+): number {
+  const straightLineKm = calculateHaversineKm(restLat, restLng, custLat, custLng);
+  return Math.round(straightLineKm * 1.3 * 10) / 10;
+}
+
+export async function calculateDrivingDistanceAndFee(
+  restLat: number,
+  restLng: number,
+  custLat: number,
+  custLng: number,
+  externalSignal?: AbortSignal
+): Promise<{ distanceKm: number; deliveryFee: number; source: 'osrm' | 'haversine' }> {
+  const fallbackKm = estimateRoadDistanceKmFallback(restLat, restLng, custLat, custLng);
+
+  const timeoutController = new AbortController();
+  const timeoutId = window.setTimeout(() => timeoutController.abort(), 4500);
+  const onExternalAbort = () => timeoutController.abort();
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      window.clearTimeout(timeoutId);
+      return {
+        distanceKm: fallbackKm,
+        deliveryFee: computeTieredDeliveryFee(fallbackKm),
+        source: 'haversine',
+      };
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${restLng},${restLat};${custLng},${custLat}?overview=false`;
+    const res = await fetch(url, { signal: timeoutController.signal });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        code?: string;
+        routes?: Array<{ distance?: number }>;
+      };
+      const meters = data?.routes?.[0]?.distance;
+      if (data?.code === 'Ok' && typeof meters === 'number' && Number.isFinite(meters)) {
+        const distanceKm = Math.round((meters / 1000) * 10) / 10;
+        return {
+          distanceKm,
+          deliveryFee: computeTieredDeliveryFee(distanceKm),
+          source: 'osrm',
+        };
+      }
+    }
+  } catch {
+    // OSRM unreachable or aborted — fall back cleanly to 1.3x Haversine road distance
+  } finally {
+    window.clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+
+  return {
+    distanceKm: fallbackKm,
+    deliveryFee: computeTieredDeliveryFee(fallbackKm),
+    source: 'haversine',
+  };
+}
+

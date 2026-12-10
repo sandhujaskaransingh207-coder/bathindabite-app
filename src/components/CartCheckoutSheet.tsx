@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
   Check,
   CreditCard,
+  Heart,
   Lock,
   Minus,
   Plus,
@@ -13,11 +14,18 @@ import {
 } from 'lucide-react';
 import {
   BATHINDA_LOCALITIES,
-  DELIVERY_FEE,
+  PACKAGING_GOVT_FEE,
+  PLATFORM_BASE_FEE,
   PLATFORM_FEE,
   QUICK_INSTRUCTIONS,
 } from '../data/bathindaData';
-import { BATHINDA_CENTER, saveLocation } from '../lib/location';
+import {
+  BATHINDA_CENTER,
+  calculateDrivingDistanceAndFee,
+  computeTieredDeliveryFee,
+  estimateRoadDistanceKmFallback,
+  saveLocation,
+} from '../lib/location';
 import { launchRazorpayCheckout } from '../lib/razorpay';
 import { createOrder, upsertCustomerProfile } from '../lib/supabase';
 import {
@@ -53,6 +61,16 @@ interface CartCheckoutSheetProps {
   ) => void;
 }
 
+function deriveStreetWithoutLandmark(address: string, landmark?: string): string {
+  const cleanAddr = address.trim();
+  const cleanLandmark = (landmark || '').trim();
+  if (!cleanAddr || !cleanLandmark) return cleanAddr;
+  if (cleanAddr.toLowerCase().startsWith(cleanLandmark.toLowerCase())) {
+    return cleanAddr.slice(cleanLandmark.length).replace(/^[\s,]+/, '').trim();
+  }
+  return cleanAddr;
+}
+
 export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   isOpen,
   onClose,
@@ -71,9 +89,12 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [locality, setLocality] = useState(
     location?.locality || session.locality || 'Model Town Phase 1'
   );
-  const [houseLandmark, setHouseLandmark] = useState('');
-  const [streetAddress, setStreetAddress] = useState(
-    location?.full_address || session.saved_address || ''
+  const [houseLandmark, setHouseLandmark] = useState(session.house_landmark || '');
+  const [streetAddress, setStreetAddress] = useState(() =>
+    deriveStreetWithoutLandmark(
+      session.saved_address || location?.full_address || '',
+      session.house_landmark
+    )
   );
   const [pinLat, setPinLat] = useState<number>(
     location?.latitude ?? BATHINDA_CENTER.lat
@@ -83,25 +104,124 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   );
   const [selectedPills, setSelectedPills] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
+  const [deliveryTip, setDeliveryTip] = useState<number>(0);
+  const [showTipSelector, setShowTipSelector] = useState<boolean>(false);
+  const [isOtherTipMode, setIsOtherTipMode] = useState<boolean>(false);
+  const [customTipInput, setCustomTipInput] = useState<string>('');
+  const [showChargesPopover, setShowChargesPopover] = useState<boolean>(false);
   const [placingMethod, setPlacingMethod] = useState<PaymentMethod | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
+  const wasOpenRef = useRef(false);
+
+  const restLat = restaurant?.latitude ?? BATHINDA_CENTER.lat;
+  const restLng = restaurant?.longitude ?? BATHINDA_CENTER.lng;
+
+  const [distanceKm, setDistanceKm] = useState<number>(() =>
+    estimateRoadDistanceKmFallback(
+      restLat,
+      restLng,
+      location?.latitude ?? BATHINDA_CENTER.lat,
+      location?.longitude ?? BATHINDA_CENTER.lng
+    )
+  );
+  const [deliveryFee, setDeliveryFee] = useState<number>(() =>
+    computeTieredDeliveryFee(
+      estimateRoadDistanceKmFallback(
+        restLat,
+        restLng,
+        location?.latitude ?? BATHINDA_CENTER.lat,
+        location?.longitude ?? BATHINDA_CENTER.lng
+      )
+    )
+  );
 
   useEffect(() => {
-    if (isOpen) {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (justOpened) {
       setErrorInfo(null);
-      if (location?.locality) setLocality(location.locality);
-      if (location?.full_address && !streetAddress) setStreetAddress(location.full_address);
+      setShowChargesPopover(false);
+      setCustomerName(session.name || 'Bathinda Foodie');
+      setHouseLandmark(session.house_landmark || '');
+      setLocality(location?.locality || session.locality || 'Model Town Phase 1');
+      setStreetAddress(
+        deriveStreetWithoutLandmark(
+          session.saved_address || location?.full_address || '',
+          session.house_landmark
+        )
+      );
       if (location?.latitude && location?.longitude) {
         setPinLat(location.latitude);
         setPinLng(location.longitude);
       }
     }
-  }, [isOpen]);
+  }, [
+    isOpen,
+    session.name,
+    session.house_landmark,
+    session.saved_address,
+    session.locality,
+    location?.locality,
+    location?.full_address,
+    location?.latitude,
+    location?.longitude,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || !restaurant) return;
+
+    const estKm = estimateRoadDistanceKmFallback(restLat, restLng, pinLat, pinLng);
+    setDistanceKm(estKm);
+    setDeliveryFee(computeTieredDeliveryFee(estKm));
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void calculateDrivingDistanceAndFee(
+        restLat,
+        restLng,
+        pinLat,
+        pinLng,
+        controller.signal
+      ).then((res) => {
+        if (!controller.signal.aborted) {
+          setDistanceKm(res.distanceKm);
+          setDeliveryFee(res.deliveryFee);
+        }
+      });
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, restaurant?.id, restLat, restLng, pinLat, pinLng]);
 
   if (!isOpen || cart.length === 0 || !restaurant) return null;
 
   const itemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
-  const grandTotal = itemTotal + DELIVERY_FEE + PLATFORM_FEE;
+  const grandTotal = itemTotal + deliveryFee + PLATFORM_FEE + deliveryTip;
+
+  const handleSelectPresetTip = (amount: number) => {
+    setDeliveryTip(amount);
+    setIsOtherTipMode(false);
+    setCustomTipInput('');
+  };
+
+  const handleApplyCustomTip = () => {
+    const parsed = Math.round(Number(customTipInput));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDeliveryTip(0);
+      return;
+    }
+    setDeliveryTip(Math.min(parsed, 5000));
+  };
+
+  const handleClearTip = () => {
+    setDeliveryTip(0);
+    setIsOtherTipMode(false);
+    setCustomTipInput('');
+  };
 
   const toggleInstructionPill = (pill: string) => {
     setSelectedPills((prev) =>
@@ -136,9 +256,14 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const submitOrder = async (method: PaymentMethod) => {
     setErrorInfo(null);
     const cleanName = customerName.trim();
-    const cleanAddress = [houseLandmark.trim(), streetAddress.trim()]
-      .filter(Boolean)
-      .join(', ');
+    const trimmedLandmark = houseLandmark.trim();
+    const trimmedStreet = streetAddress.trim();
+    const cleanAddress =
+      trimmedLandmark &&
+      trimmedStreet &&
+      !trimmedStreet.toLowerCase().startsWith(trimmedLandmark.toLowerCase())
+        ? `${trimmedLandmark}, ${trimmedStreet}`
+        : trimmedStreet || trimmedLandmark;
 
     if (!cleanName) {
       setErrorInfo({ message: 'Please enter your name for the rider.' });
@@ -175,7 +300,9 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       ...session,
       name: cleanName,
       saved_address: cleanAddress,
+      house_landmark: houseLandmark.trim(),
       locality,
+      is_logged_in: true,
     };
 
     try {
@@ -209,8 +336,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               maps_link: mapsLink,
               items_json: normalizedCartItems,
               item_total: itemTotal,
-              delivery_fee: DELIVERY_FEE,
+              delivery_fee: deliveryFee,
+              distance_km: distanceKm,
               platform_fee: PLATFORM_FEE,
+              delivery_tip: deliveryTip,
               grand_total: grandTotal,
               payment_method: 'Online',
               payment_status: 'paid',
@@ -259,8 +388,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           maps_link: mapsLink,
           items_json: normalizedCartItems,
           item_total: itemTotal,
-          delivery_fee: DELIVERY_FEE,
+          delivery_fee: deliveryFee,
+          distance_km: distanceKm,
           platform_fee: PLATFORM_FEE,
+          delivery_tip: deliveryTip,
           grand_total: grandTotal,
           payment_method: 'COD',
           payment_status: 'Pending',
@@ -283,7 +414,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
@@ -373,33 +504,236 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             ))}
           </div>
 
-          {/* Automatic Bill Calculation Card */}
-          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
+          {/* Inline Swiggy-Style Delivery Tip Selector right above Bill Summary */}
+          {showTipSelector && (
+            <div className="rounded-2xl bg-white p-4 shadow-xs border border-[#FF5200]/25 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#FF5200]/10 text-[#FF5200] flex items-center justify-center shrink-0 mt-0.5">
+                    <Heart className="w-4 h-4 fill-[#FF5200]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-display text-xs font-extrabold text-[#1C1C1C]">
+                      Tip your delivery partner
+                    </p>
+                    <p className="text-[11px] text-neutral-600 leading-relaxed mt-0.5">
+                      You&apos;ve made their day! 100% of the tip will go to your delivery
+                      partner.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTipSelector(false)}
+                  aria-label="Close tip selector"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:bg-neutral-100 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                {([20, 30, 50] as const).map((amt) => {
+                  const selected = !isOtherTipMode && deliveryTip === amt;
+                  return (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => handleSelectPresetTip(amt)}
+                      className={`min-h-[40px] rounded-xl text-xs font-extrabold border tabular-nums transition-all active:scale-95 ${
+                        selected
+                          ? 'bg-[#FF5200]/10 border-[#FF5200] text-[#FF5200] shadow-xs'
+                          : 'bg-[#F4F5F7] border-neutral-200 text-[#1C1C1C] hover:border-[#FF5200]/50'
+                      }`}
+                    >
+                      ₹{amt}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOtherTipMode(true);
+                    if (deliveryTip > 0 && ![20, 30, 50].includes(deliveryTip)) {
+                      setCustomTipInput(String(deliveryTip));
+                    }
+                  }}
+                  className={`min-h-[40px] rounded-xl text-xs font-extrabold border transition-all active:scale-95 ${
+                    isOtherTipMode ||
+                    (deliveryTip > 0 && ![20, 30, 50].includes(deliveryTip))
+                      ? 'bg-[#FF5200]/10 border-[#FF5200] text-[#FF5200] shadow-xs'
+                      : 'bg-[#F4F5F7] border-neutral-200 text-[#1C1C1C] hover:border-[#FF5200]/50'
+                  }`}
+                >
+                  Other
+                </button>
+              </div>
+
+              {isOtherTipMode && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <div className="flex-1 flex items-center rounded-xl border border-neutral-200 bg-[#F4F5F7]/70 px-3 min-h-[42px] focus-within:border-[#FF5200] focus-within:bg-white">
+                    <span className="text-sm font-bold text-neutral-500 mr-1">₹</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      inputMode="numeric"
+                      value={customTipInput}
+                      onChange={(e) => {
+                        setCustomTipInput(e.target.value);
+                        const num = Math.round(Number(e.target.value));
+                        if (Number.isFinite(num) && num > 0) {
+                          setDeliveryTip(Math.min(num, 5000));
+                        } else if (!e.target.value) {
+                          setDeliveryTip(0);
+                        }
+                      }}
+                      placeholder="Enter custom tip"
+                      className="w-full bg-transparent text-sm font-bold text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyCustomTip}
+                    className="min-h-[42px] px-4 rounded-xl bg-[#FF5200] text-white text-xs font-extrabold active:scale-95 transition-transform shrink-0"
+                  >
+                    Apply
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Swiggy-Style Bill Calculation Card */}
+          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5 relative">
             <div className="flex items-center gap-2 text-xs font-bold text-[#1C1C1C]">
               <Receipt className="w-4 h-4 text-[#E23744]" />
               <span>Bill Summary (Zero Menu Markup)</span>
             </div>
 
-            <div className="space-y-1.5 text-sm pt-1">
+            <div className="space-y-2 text-sm pt-1">
               <div className="flex justify-between text-neutral-600">
                 <span>Item Total</span>
                 <span className="font-semibold text-[#1C1C1C] tabular-nums">
                   ₹{itemTotal}
                 </span>
               </div>
-              <div className="flex justify-between text-neutral-600">
-                <span>Rider Delivery Fee (direct to rider)</span>
-                <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                  ₹{DELIVERY_FEE}
+
+              <div className="flex items-center justify-between text-neutral-600 gap-2">
+                <span className="truncate">
+                  Delivery Fee (direct to rider) |{' '}
+                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                    {distanceKm.toFixed(1)} km
+                  </span>
+                </span>
+                <span className="font-semibold text-[#1C1C1C] tabular-nums shrink-0">
+                  ₹{deliveryFee}
                 </span>
               </div>
-              <div className="flex justify-between text-neutral-600">
-                <span>Platform Fee</span>
-                <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                  ₹{PLATFORM_FEE}
-                </span>
+
+              {/* Delivery Tip Row */}
+              <div className="flex items-center justify-between text-neutral-600">
+                <span>Delivery Tip</span>
+                {deliveryTip > 0 ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowTipSelector(true)}
+                      className="font-bold text-[#FF5200] tabular-nums hover:underline"
+                    >
+                      ₹{deliveryTip}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearTip}
+                      aria-label="Remove delivery tip"
+                      className="w-5 h-5 rounded-full bg-neutral-100 text-neutral-500 hover:bg-[#E23744]/10 hover:text-[#E23744] flex items-center justify-center transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowTipSelector((prev) => !prev)}
+                    className="font-bold text-[#FF5200] hover:text-[#E23744] text-sm transition-colors"
+                  >
+                    Add tip
+                  </button>
+                )}
               </div>
-              <div className="pt-2 border-t border-dashed border-neutral-200 flex justify-between items-center">
+
+              {/* Expandable Taxes & Other Charges Row */}
+              <div className="relative">
+                <div className="flex items-center justify-between text-neutral-600">
+                  <button
+                    type="button"
+                    onClick={() => setShowChargesPopover((prev) => !prev)}
+                    className="text-left text-neutral-600 border-b border-dotted border-neutral-400 hover:text-[#1C1C1C] hover:border-[#1C1C1C] transition-colors pb-0.5"
+                  >
+                    Taxes &amp; Other Charges
+                  </button>
+                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                    ₹{PLATFORM_FEE}
+                  </span>
+                </div>
+
+                {showChargesPopover && (
+                  <div
+                    role="dialog"
+                    aria-label="Taxes and Other Charges breakdown"
+                    className="mt-2 rounded-2xl bg-white border border-neutral-200 shadow-xl p-3.5 space-y-2.5 z-30 relative"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-100">
+                      <span className="font-display text-xs font-extrabold text-[#1C1C1C]">
+                        Taxes &amp; Other Charges
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowChargesPopover(false)}
+                        aria-label="Close charges breakdown"
+                        className="w-6 h-6 rounded-full bg-neutral-100 text-neutral-500 hover:text-[#1C1C1C] flex items-center justify-center"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#1C1C1C]">Platform Fee</p>
+                        <p className="text-[11px] text-neutral-500 leading-snug mt-0.5">
+                          This fee helps us operate and maintain BathindaBite
+                        </p>
+                      </div>
+                      <span className="font-bold text-[#1C1C1C] tabular-nums shrink-0">
+                        ₹{PLATFORM_BASE_FEE}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#1C1C1C]">
+                          Restaurant Packaging &amp; Govt. Charges
+                        </p>
+                        <p className="text-[11px] text-neutral-500 leading-snug mt-0.5">
+                          BathindaBite plays no role in govt. or restaurant related taxes
+                          &amp; charges
+                        </p>
+                      </div>
+                      <span className="font-bold text-[#1C1C1C] tabular-nums shrink-0">
+                        ₹{PACKAGING_GOVT_FEE}
+                      </span>
+                    </div>
+
+                    <div className="pt-2 border-t border-dashed border-neutral-200 flex items-center justify-between text-xs font-extrabold text-[#1C1C1C]">
+                      <span>Total</span>
+                      <span className="tabular-nums">₹{PLATFORM_FEE}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2.5 border-t border-dashed border-neutral-200 flex justify-between items-center">
                 <span className="font-display text-base font-extrabold text-[#1C1C1C]">
                   To Pay
                 </span>
@@ -420,7 +754,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             <LeafletDoorstepPicker
               initialLat={location?.latitude}
               initialLng={location?.longitude}
-              autoDetectOnMount={true}
+              autoDetectOnMount={!session.saved_address && !location?.latitude}
               heightClassName="h-48"
               onCoordsChange={(lat, lng) => {
                 setPinLat(lat);

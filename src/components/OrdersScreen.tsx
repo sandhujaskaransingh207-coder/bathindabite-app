@@ -244,7 +244,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               ))}
             </div>
 
-            <div className="pt-2 border-t border-neutral-200/80 text-neutral-600">
+            <div className="pt-2 border-t border-neutral-200/80 text-neutral-600 space-y-1">
+              {(pending.payload.delivery_tip ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-[#FF5200] font-bold">
+                  <span>Delivery Tip (100% to rider)</span>
+                  <span className="tabular-nums">₹{pending.payload.delivery_tip}</span>
+                </div>
+              )}
               <p className="leading-relaxed">
                 <span className="font-semibold text-[#1C1C1C]">Deliver to:</span>{' '}
                 {pending.payload.delivery_address} ({pending.payload.locality})
@@ -415,6 +421,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             </div>
 
             <div className="pt-2 border-t border-neutral-200/80 text-neutral-600 space-y-1">
+              {(order.delivery_tip ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-[#FF5200] font-bold">
+                  <span>Delivery Tip (100% to rider)</span>
+                  <span className="tabular-nums">₹{order.delivery_tip}</span>
+                </div>
+              )}
               <p className="leading-relaxed">
                 <span className="font-semibold text-[#1C1C1C]">Deliver to:</span>{' '}
                 {order.delivery_address} ({order.locality})
@@ -446,7 +458,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen pb-28">
+    <div className="min-h-screen pb-32">
       <header className="sticky top-0 z-30 bg-white border-b border-neutral-200/70 px-4 py-3.5">
         <h1 className="font-display text-lg font-extrabold text-[#1C1C1C]">Your Order</h1>
         <p className="text-xs text-neutral-500">
