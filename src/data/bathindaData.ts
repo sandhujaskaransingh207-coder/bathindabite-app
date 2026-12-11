@@ -1,9 +1,11 @@
-import { MenuItem, Restaurant } from '../types';
+import { GroceryItem, MenuItem, Restaurant } from '../types';
 
 export const DELIVERY_FEE = 30;
 export const PLATFORM_BASE_FEE = 15;
 export const PACKAGING_GOVT_FEE = 3;
 export const PLATFORM_FEE = PLATFORM_BASE_FEE + PACKAGING_GOVT_FEE;
+export const GROCERY_ADDON_FEE = 15;
+export const MAX_GROCERY_ITEMS = 5;
 
 export const BATHINDA_LOCALITIES = [
   'Model Town Phase 1',
@@ -53,6 +55,7 @@ export const SAMPLE_RESTAURANTS: Restaurant[] = [
     delivery_minutes_max: 30,
     latitude: 30.2072,
     longitude: 74.9565,
+    paired_grocery_store_id: 'groc-bathinda-1',
   },
   {
     id: 'rest-chaap',
@@ -490,5 +493,62 @@ export const SAMPLE_MENU_ITEMS: MenuItem[] = [
     image_url: '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg',
     in_stock: true,
     is_recommended: true,
+  },
+];
+
+export const SAMPLE_GROCERY_ITEMS: GroceryItem[] = [
+  {
+    id: 'g-milk-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Verka Full Cream Milk (500ml)',
+    category: 'Dairy',
+    unit: '500 ml',
+    price: 34,
+    in_stock: true,
+  },
+  {
+    id: 'g-bread-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Bonn White Sandwich Bread',
+    category: 'Bakery',
+    unit: '400 g',
+    price: 45,
+    in_stock: true,
+  },
+  {
+    id: 'g-coke-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Coca-Cola Bottle (750ml)',
+    category: 'Cold Drinks',
+    unit: '750 ml',
+    price: 45,
+    in_stock: true,
+  },
+  {
+    id: 'g-lays-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Lays Magic Masala Chips',
+    category: 'Snacks',
+    unit: '50 g',
+    price: 20,
+    in_stock: true,
+  },
+  {
+    id: 'g-curd-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Verka Fresh Dahi Cup',
+    category: 'Dairy',
+    unit: '400 g',
+    price: 42,
+    in_stock: true,
+  },
+  {
+    id: 'g-water-1',
+    grocery_store_id: 'groc-bathinda-1',
+    name: 'Bisleri Mineral Water',
+    category: 'Cold Drinks',
+    unit: '1 L',
+    price: 20,
+    in_stock: true,
   },
 ];

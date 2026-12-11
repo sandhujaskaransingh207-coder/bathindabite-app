@@ -12,13 +12,14 @@ import {
 import { MIND_CATEGORIES } from '../data/bathindaData';
 import { LocationData, MenuItem, Restaurant } from '../types';
 import { LegalFooter } from './LegalFooter';
-import { PWAInstallButton } from './VegBadge';
+import { HomePWAInstallBanner, PWAInstallButton } from './VegBadge';
 
 interface HomeFeedProps {
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   location: LocationData | null;
   detectingLocation: boolean;
+  isCartBarVisible?: boolean;
   onOpenLocationSheet: () => void;
   onOpenSearch: () => void;
   onSelectRestaurant: (restaurant: Restaurant) => void;
@@ -31,6 +32,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   menuItems,
   location,
   detectingLocation,
+  isCartBarVisible = false,
   onOpenLocationSheet,
   onOpenSearch,
   onSelectRestaurant,
@@ -51,7 +53,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     return restaurants.filter((rest) => {
       if (selectedCategory) {
         const catLower = selectedCategory.toLowerCase();
-        const matchesCuisine = rest.cuisines.some((c) => c.toLowerCase().includes(catLower));
+        const matchesCuisine = (Array.isArray(rest.cuisines) ? rest.cuisines : []).some((c) =>
+          String(c || '').toLowerCase().includes(catLower)
+        );
         if (!matchesCuisine) return false;
       }
       if (activeFilters.pure_veg && !rest.is_pure_veg) return false;
@@ -441,6 +445,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       </section>
 
       <LegalFooter />
+      <HomePWAInstallBanner isCartBarVisible={isCartBarVisible} />
     </div>
   );
 };

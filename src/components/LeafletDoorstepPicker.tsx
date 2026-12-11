@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { LocateFixed, MapPin } from 'lucide-react';
+import { Layers, LocateFixed, Map as MapIcon, MapPin } from 'lucide-react';
 import {
   BATHINDA_CENTER,
   getCurrentGPSPosition,
@@ -21,6 +21,7 @@ export interface DoorstepPinResult {
 interface LeafletDoorstepPickerProps {
   initialLat?: number | null;
   initialLng?: number | null;
+  isOpen?: boolean;
   autoDetectOnMount?: boolean;
   heightClassName?: string;
   externalCenter?: { lat: number; lng: number; nonce: number } | null;
@@ -28,9 +29,12 @@ interface LeafletDoorstepPickerProps {
   onCoordsChange?: (lat: number, lng: number) => void;
 }
 
+type MapLayerMode = 'satellite' | 'standard';
+
 export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   initialLat,
   initialLng,
+  isOpen = true,
   autoDetectOnMount = true,
   heightClassName = 'h-52',
   externalCenter,
@@ -39,6 +43,9 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const satelliteBaseLayerRef = useRef<L.TileLayer | null>(null);
+  const satelliteLabelsLayerRef = useRef<L.TileLayer | null>(null);
+  const standardLayerRef = useRef<L.TileLayer | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const geocodeSeqRef = useRef(0);
   const sourceModeRef = useRef<'gps' | 'manual'>('manual');
@@ -51,6 +58,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   const startLat = initialLat ?? BATHINDA_CENTER.lat;
   const startLng = initialLng ?? BATHINDA_CENTER.lng;
 
+  const [mapMode, setMapMode] = useState<MapLayerMode>('satellite');
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({
     lat: Number(startLat.toFixed(6)),
     lng: Number(startLng.toFixed(6)),
@@ -98,9 +106,8 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       await resolveCoordinates(live.lat, live.lng, 'gps');
     } catch {
       setGpsNotice(
-        'GPS permission unavailable. Drag the map to place the pin at your Bathinda doorstep.'
+        'GPS permission unavailable. Drag the satellite map to place the pin on your Bathinda rooftop or front gate.'
       );
-      // Resolve fallback center if we haven't resolved yet
       const map = mapInstanceRef.current;
       if (map) {
         const c = map.getCenter();
@@ -117,14 +124,40 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
 
     const map = L.map(container, {
       center: [startLat, startLng],
-      zoom: initialLat && initialLng ? 17 : 15,
+      zoom: 17,
+      maxZoom: 18,
       zoomControl: false,
       attributionControl: false,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map);
+    const satelliteBase = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 18,
+      }
+    );
+
+    const satelliteLabels = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 18,
+      }
+    );
+
+    const standardOsm = L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        maxZoom: 18,
+      }
+    );
+
+    satelliteBaseLayerRef.current = satelliteBase;
+    satelliteLabelsLayerRef.current = satelliteLabels;
+    standardLayerRef.current = standardOsm;
+
+    satelliteBase.addTo(map);
+    satelliteLabels.addTo(map);
+    satelliteLabels.bringToFront();
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
@@ -157,9 +190,18 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       }, 420);
     });
 
-    // Ensure Leaflet calculates container dimensions cleanly after bottom-sheet slide-up
+    // Ensure Leaflet calculates container dimensions cleanly after bottom-sheet/drawer opens
     const t1 = window.setTimeout(() => map.invalidateSize(), 60);
-    const t2 = window.setTimeout(() => map.invalidateSize(), 300);
+    const t2 = window.setTimeout(() => map.invalidateSize(), 260);
+    const t3 = window.setTimeout(() => map.invalidateSize(), 520);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize();
+      });
+      observer.observe(container);
+    }
 
     if (autoDetectOnMount) {
       void centerOnLiveGPS();
@@ -170,16 +212,52 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      observer?.disconnect();
       if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
       map.remove();
       mapInstanceRef.current = null;
+      satelliteBaseLayerRef.current = null;
+      satelliteLabelsLayerRef.current = null;
+      standardLayerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    if (!isOpen || !mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+    map.invalidateSize();
+    const t1 = window.setTimeout(() => map.invalidateSize(), 120);
+    const t2 = window.setTimeout(() => map.invalidateSize(), 340);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const satBase = satelliteBaseLayerRef.current;
+    const satLabels = satelliteLabelsLayerRef.current;
+    const stdLayer = standardLayerRef.current;
+    if (!map || !satBase || !satLabels || !stdLayer) return;
+
+    if (mapMode === 'satellite') {
+      if (map.hasLayer(stdLayer)) map.removeLayer(stdLayer);
+      if (!map.hasLayer(satBase)) satBase.addTo(map);
+      if (!map.hasLayer(satLabels)) satLabels.addTo(map);
+      satLabels.bringToFront();
+    } else {
+      if (map.hasLayer(satLabels)) map.removeLayer(satLabels);
+      if (map.hasLayer(satBase)) map.removeLayer(satBase);
+      if (!map.hasLayer(stdLayer)) stdLayer.addTo(map);
+    }
+  }, [mapMode]);
+
+  useEffect(() => {
     if (!externalCenter || !mapInstanceRef.current) return;
     sourceModeRef.current = 'manual';
-    mapInstanceRef.current.setView([externalCenter.lat, externalCenter.lng], 16, {
+    mapInstanceRef.current.setView([externalCenter.lat, externalCenter.lng], 17, {
       animate: true,
     });
   }, [externalCenter?.nonce]);
@@ -188,47 +266,75 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] font-semibold text-neutral-600">
-          Move the map to place the pin at your exact home doorstep
+          Drag the satellite map to center the red pin on your front gate or rooftop
         </p>
       </div>
 
       <div
-        className={`relative w-full ${heightClassName} rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-100 shadow-inner`}
+        className={`relative w-full ${heightClassName} rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-900 shadow-inner`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div ref={mapContainerRef} className="w-full h-full z-0" />
 
         {/* Fixed Center Doorstep Pin */}
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <div className="relative -mt-8 flex flex-col items-center">
+          <div className="relative flex flex-col items-center -translate-y-1/2">
             <div
-              className={`w-10 h-10 rounded-full bg-[#E23744] text-white shadow-lg border-2 border-white flex items-center justify-center transition-transform duration-150 ${
+              className={`w-10 h-10 rounded-full bg-[#E23744] text-white shadow-xl border-2 border-white flex items-center justify-center transition-transform duration-150 ${
                 isDragging ? '-translate-y-2 scale-110' : 'translate-y-0 scale-100'
               }`}
             >
               <MapPin className="w-5 h-5 fill-white/25" />
             </div>
-            <div className="w-0.5 h-3 bg-[#E23744]" />
+            <div className="w-0.5 h-3 bg-[#E23744] shadow-sm" />
             <div
-              className={`w-3 h-1.5 rounded-full bg-black/35 blur-[1px] transition-all duration-150 ${
-                isDragging ? 'scale-75 opacity-60' : 'scale-100 opacity-100'
+              className={`w-2.5 h-2.5 rounded-full bg-[#E23744] ring-2 ring-white shadow-md transition-transform duration-150 ${
+                isDragging ? 'scale-75 opacity-75' : 'scale-100 opacity-100'
               }`}
             />
           </div>
         </div>
 
-        {/* Use My Current Location Button */}
+        {/* Detect My Current Location Button (Top-Left) */}
         <button
           type="button"
           onClick={() => void centerOnLiveGPS()}
           disabled={locatingGPS}
-          className="absolute top-2.5 left-2.5 z-20 min-h-[36px] px-3 py-1.5 rounded-xl bg-white/95 backdrop-blur-sm border border-neutral-200 shadow-md text-xs font-bold text-[#E23744] inline-flex items-center gap-1.5 active:scale-95 transition-transform disabled:opacity-70"
+          className="absolute top-2.5 left-2.5 z-20 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/95 backdrop-blur-sm border border-neutral-200 shadow-md text-[11px] font-bold text-[#E23744] inline-flex items-center gap-1.5 active:scale-95 transition-transform disabled:opacity-70"
         >
-          <LocateFixed className={`w-3.5 h-3.5 ${locatingGPS ? 'animate-spin' : ''}`} />
-          <span>{locatingGPS ? 'Locating...' : '📍 Use My Current Location'}</span>
+          <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${locatingGPS ? 'animate-spin' : ''}`} />
+          <span className="whitespace-nowrap">
+            {locatingGPS ? 'Locating GPS...' : 'Detect My Current Location'}
+          </span>
         </button>
 
-        {/* Live Coordinates Pill */}
+        {/* Satellite / Standard Map Toggle Button (Top-Right) */}
+        <button
+          type="button"
+          onClick={() =>
+            setMapMode((prev) => (prev === 'satellite' ? 'standard' : 'satellite'))
+          }
+          aria-label={
+            mapMode === 'satellite'
+              ? 'Switch to Standard Map'
+              : 'Switch to Satellite View'
+          }
+          className="absolute top-2.5 right-2.5 z-20 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white/95 backdrop-blur-sm border border-neutral-200 shadow-md text-[11px] font-bold text-[#1C1C1C] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
+        >
+          {mapMode === 'satellite' ? (
+            <>
+              <MapIcon className="w-3.5 h-3.5 text-[#E23744] shrink-0" />
+              <span className="whitespace-nowrap">Standard Map</span>
+            </>
+          ) : (
+            <>
+              <Layers className="w-3.5 h-3.5 text-[#24963F] shrink-0" />
+              <span className="whitespace-nowrap">Satellite View</span>
+            </>
+          )}
+        </button>
+
+        {/* Live customer_lat & customer_lng Coordinates Readout */}
         <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-lg bg-[#1C1C1C]/85 text-white px-2.5 py-1 text-[10px] font-mono tabular-nums backdrop-blur-xs">
           {geocoding
             ? 'Finding street...'

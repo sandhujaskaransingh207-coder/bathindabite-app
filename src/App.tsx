@@ -14,6 +14,7 @@ import { SAMPLE_MENU_ITEMS, SAMPLE_RESTAURANTS } from './data/bathindaData';
 import {
   detectBathindaLocation,
   loadSavedLocation,
+  saveLocation,
 } from './lib/location';
 import {
   createOrder,
@@ -125,10 +126,27 @@ export default function App() {
   // Restore saved customer profile and only auto-detect GPS if no location is saved yet
   useEffect(() => {
     if (!session) return;
+    const savedLoc = loadSavedLocation();
     void fetchCustomerProfile(session.phone).then((profile) => {
-      if (profile) setSession(profile);
+      if (profile) {
+        setSession(profile);
+        if (!savedLoc && profile.customer_lat && profile.customer_lng) {
+          const restoredLoc: LocationData = {
+            label: `${profile.locality || 'Model Town Phase 1'}, Bathinda`,
+            full_address: profile.saved_address || `${profile.locality}, Bathinda`,
+            locality: profile.locality || 'Model Town Phase 1',
+            latitude: profile.customer_lat,
+            longitude: profile.customer_lng,
+            maps_link: `https://www.google.com/maps?q=${profile.customer_lat},${profile.customer_lng}`,
+            source: 'manual',
+            updated_at: new Date().toISOString(),
+          };
+          saveLocation(restoredLoc);
+          setLocation(restoredLoc);
+        }
+      }
     });
-    if (!loadSavedLocation()) {
+    if (!savedLoc && !(session.customer_lat && session.customer_lng)) {
       void runGPSDetection();
     }
   }, [session?.phone, runGPSDetection]);
@@ -367,6 +385,7 @@ export default function App() {
                 menuItems={menuItems}
                 location={location}
                 detectingLocation={detectingLocation}
+                isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
                 onOpenLocationSheet={() => setShowLocationSheet(true)}
                 onOpenSearch={() => setActiveTab('search')}
                 onSelectRestaurant={(rest) => setSelectedRestaurant(rest)}
@@ -504,10 +523,12 @@ export default function App() {
               isOpen={showLocationSheet}
               onClose={() => setShowLocationSheet(false)}
               currentLocation={location}
+              session={session}
               onSaveLocation={(loc) => {
                 setGpsError(null);
                 setLocation(loc);
               }}
+              onSessionUpdated={setSession}
             />
 
             <ReplaceCartSheet

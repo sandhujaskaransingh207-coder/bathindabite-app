@@ -9,11 +9,14 @@ import {
   Minus,
   Plus,
   Receipt,
+  ShoppingBasket,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   BATHINDA_LOCALITIES,
+  GROCERY_ADDON_FEE,
+  MAX_GROCERY_ITEMS,
   PACKAGING_GOVT_FEE,
   PLATFORM_BASE_FEE,
   PLATFORM_FEE,
@@ -27,10 +30,15 @@ import {
   saveLocation,
 } from '../lib/location';
 import { launchRazorpayCheckout } from '../lib/razorpay';
-import { createOrder, upsertCustomerProfile } from '../lib/supabase';
+import {
+  createOrder,
+  fetchGroceryItems,
+  upsertCustomerProfile,
+} from '../lib/supabase';
 import {
   CartItem,
   CustomerSession,
+  GroceryItem,
   LocationData,
   Order,
   PaymentMethod,
@@ -111,7 +119,11 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [showChargesPopover, setShowChargesPopover] = useState<boolean>(false);
   const [placingMethod, setPlacingMethod] = useState<PaymentMethod | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
+  const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
+  const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
+  const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
   const wasOpenRef = useRef(false);
+  const lastRestaurantIdRef = useRef<string | null>(null);
 
   const restLat = restaurant?.latitude ?? BATHINDA_CENTER.lat;
   const restLng = restaurant?.longitude ?? BATHINDA_CENTER.lng;
@@ -151,9 +163,11 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           session.house_landmark
         )
       );
-      if (location?.latitude && location?.longitude) {
-        setPinLat(location.latitude);
-        setPinLng(location.longitude);
+      const savedLat = location?.latitude ?? session.customer_lat;
+      const savedLng = location?.longitude ?? session.customer_lng;
+      if (savedLat && savedLng) {
+        setPinLat(savedLat);
+        setPinLng(savedLng);
       }
     }
   }, [
@@ -197,10 +211,91 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     };
   }, [isOpen, restaurant?.id, restLat, restLng, pinLat, pinLng]);
 
+  useEffect(() => {
+    const currentRestId = restaurant?.id || null;
+    if (lastRestaurantIdRef.current !== currentRestId) {
+      lastRestaurantIdRef.current = currentRestId;
+      setGroceryQuantities({});
+    }
+  }, [restaurant?.id]);
+
+  useEffect(() => {
+    const storeId = restaurant?.paired_grocery_store_id || null;
+    if (!isOpen || !storeId) {
+      if (!storeId) {
+        setGroceryItems([]);
+        setGroceryQuantities({});
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingGroceries(true);
+    void fetchGroceryItems(storeId).then((items) => {
+      if (!cancelled) {
+        setGroceryItems(items);
+        setLoadingGroceries(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, restaurant?.paired_grocery_store_id]);
+
   if (!isOpen || cart.length === 0 || !restaurant) return null;
 
   const itemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
-  const grandTotal = itemTotal + deliveryFee + PLATFORM_FEE + deliveryTip;
+
+  const selectedGroceryEntries = groceryItems
+    .map((item) => ({
+      item,
+      qty: groceryQuantities[item.id] || 0,
+    }))
+    .filter((entry) => entry.qty > 0);
+
+  const totalGroceryQty = selectedGroceryEntries.reduce(
+    (sum, entry) => sum + entry.qty,
+    0
+  );
+  const groceryTotal = selectedGroceryEntries.reduce(
+    (sum, entry) => sum + entry.item.price * entry.qty,
+    0
+  );
+  const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
+  const grandTotal =
+    itemTotal +
+    groceryTotal +
+    deliveryFee +
+    PLATFORM_FEE +
+    groceryAddonFee +
+    deliveryTip;
+
+  const handleIncrementGrocery = (itemId: string) => {
+    setGroceryQuantities((prev) => {
+      const currentTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      if (currentTotal >= MAX_GROCERY_ITEMS) return prev;
+      return {
+        ...prev,
+        [itemId]: (prev[itemId] || 0) + 1,
+      };
+    });
+  };
+
+  const handleDecrementGrocery = (itemId: string) => {
+    setGroceryQuantities((prev) => {
+      const nextQty = (prev[itemId] || 0) - 1;
+      if (nextQty <= 0) {
+        const copy = { ...prev };
+        delete copy[itemId];
+        return copy;
+      }
+      return {
+        ...prev,
+        [itemId]: nextQty,
+      };
+    });
+  };
 
   const handleSelectPresetTip = (amount: number) => {
     setDeliveryTip(amount);
@@ -302,6 +397,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       saved_address: cleanAddress,
       house_landmark: houseLandmark.trim(),
       locality,
+      customer_lat: pinLat,
+      customer_lng: pinLng,
       is_logged_in: true,
     };
 
@@ -315,6 +412,15 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         quantity: c.quantity,
         is_veg: c.item.is_veg,
       }));
+      const hasGroceryAddon = selectedGroceryEntries.length > 0;
+      const groceryOrderItems = selectedGroceryEntries.map(({ item, qty }) => ({
+        name: item.name,
+        qty,
+        price: item.price,
+      }));
+      const groceryStoreId = hasGroceryAddon
+        ? restaurant.paired_grocery_store_id || null
+        : null;
 
       if (method === 'ONLINE' || method === 'Online') {
         const payResult = await launchRazorpayCheckout<Order>({
@@ -340,6 +446,11 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               distance_km: distanceKm,
               platform_fee: PLATFORM_FEE,
               delivery_tip: deliveryTip,
+              grocery_store_id: groceryStoreId,
+              grocery_items: groceryOrderItems,
+              grocery_total: groceryTotal,
+              grocery_addon_fee: groceryAddonFee,
+              grocery_picked_up: false,
               grand_total: grandTotal,
               payment_method: 'Online',
               payment_status: 'paid',
@@ -366,6 +477,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           return;
         }
 
+        setGroceryQuantities({});
         onOnlineOrderConfirmed(payResult.result, updatedSession);
         return;
       }
@@ -392,6 +504,11 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           distance_km: distanceKm,
           platform_fee: PLATFORM_FEE,
           delivery_tip: deliveryTip,
+          grocery_store_id: groceryStoreId,
+          grocery_items: groceryOrderItems,
+          grocery_total: groceryTotal,
+          grocery_addon_fee: groceryAddonFee,
+          grocery_picked_up: false,
           grand_total: grandTotal,
           payment_method: 'COD',
           payment_status: 'Pending',
@@ -400,6 +517,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       };
 
       setPlacingMethod(null);
+      setGroceryQuantities({});
       onStagePendingOrder(pendingOrder, updatedSession);
     } catch (err) {
       setPlacingMethod(null);
@@ -503,6 +621,105 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               </div>
             ))}
           </div>
+
+          {/* Daily Essentials Grocery Add-On (Shown when restaurant has paired_grocery_store_id) */}
+          {Boolean(restaurant.paired_grocery_store_id) && (
+            <section
+              aria-label="Daily Essentials Grocery Add-On"
+              className="rounded-2xl bg-white p-4 shadow-xs border border-[#24963F]/20 space-y-3"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center shrink-0 mt-0.5">
+                  <ShoppingBasket className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] leading-snug">
+                    Need Milk, Bread, Cold Drinks or Snacks? Add up to 10 daily essentials!
+                  </p>
+                  <p className="text-[11px] text-neutral-600 mt-1 tabular-nums">
+                    {totalGroceryQty > 0
+                      ? `${totalGroceryQty}/${MAX_GROCERY_ITEMS} selected · ₹${groceryTotal} + ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee`
+                      : `Add up to ${MAX_GROCERY_ITEMS} items · ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee applies once added`}
+                  </p>
+                </div>
+              </div>
+
+              {loadingGroceries ? (
+                <div className="space-y-2 pt-1">
+                  <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
+                  <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
+                </div>
+              ) : groceryItems.length === 0 ? (
+                <p className="text-xs text-neutral-500 pt-1">
+                  No daily essentials are currently in stock at the paired store.
+                </p>
+              ) : (
+                <div className="space-y-2 pt-1 max-h-60 overflow-y-auto pr-0.5">
+                  {groceryItems.map((gItem) => {
+                    const qty = groceryQuantities[gItem.id] || 0;
+                    const limitReached = totalGroceryQty >= MAX_GROCERY_ITEMS;
+                    return (
+                      <div
+                        key={gItem.id}
+                        className="rounded-xl bg-[#F4F5F7]/75 border border-neutral-200/70 px-3 py-2 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#1C1C1C] truncate">
+                            {gItem.name}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
+                            ₹{gItem.price}
+                            {gItem.unit ? ` · ${gItem.unit}` : ''}
+                            {gItem.category ? ` · ${gItem.category}` : ''}
+                          </p>
+                        </div>
+
+                        {qty === 0 ? (
+                          <button
+                            type="button"
+                            disabled={limitReached}
+                            onClick={() => handleIncrementGrocery(gItem.id)}
+                            className="min-h-[36px] px-3 rounded-lg border border-[#24963F] bg-white text-[#24963F] text-xs font-extrabold whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400"
+                          >
+                            Add +
+                          </button>
+                        ) : (
+                          <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleDecrementGrocery(gItem.id)}
+                              className="w-6 h-7 flex items-center justify-center"
+                              aria-label={`Remove ${gItem.name}`}
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={limitReached}
+                              onClick={() => handleIncrementGrocery(gItem.id)}
+                              className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
+                              aria-label={`Add one more ${gItem.name}`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {totalGroceryQty >= MAX_GROCERY_ITEMS && (
+                <p className="text-[11px] font-semibold text-[#FF5200]">
+                  Maximum {MAX_GROCERY_ITEMS} grocery items limit reached for this order.
+                </p>
+              )}
+            </section>
+          )}
 
           {/* Inline Swiggy-Style Delivery Tip Selector right above Bill Summary */}
           {showTipSelector && (
@@ -618,6 +835,26 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   ₹{itemTotal}
                 </span>
               </div>
+
+              {totalGroceryQty > 0 && (
+                <>
+                  <div className="flex justify-between text-neutral-600">
+                    <span>
+                      Daily Essentials ({totalGroceryQty}{' '}
+                      {totalGroceryQty === 1 ? 'item' : 'items'})
+                    </span>
+                    <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                      ₹{groceryTotal}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-neutral-600">
+                    <span>Multi-Stop Rider Fee</span>
+                    <span className="font-semibold text-[#24963F] tabular-nums">
+                      ₹{groceryAddonFee}
+                    </span>
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center justify-between text-neutral-600 gap-2">
                 <span className="truncate">
@@ -750,12 +987,15 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               Delivery Location &amp; Details
             </h3>
 
-            {/* Interactive Leaflet + OpenStreetMap Pin Picker */}
+            {/* Interactive Satellite + Street Labels Leaflet Pin Picker */}
             <LeafletDoorstepPicker
-              initialLat={location?.latitude}
-              initialLng={location?.longitude}
-              autoDetectOnMount={!session.saved_address && !location?.latitude}
-              heightClassName="h-48"
+              initialLat={location?.latitude ?? session.customer_lat}
+              initialLng={location?.longitude ?? session.customer_lng}
+              isOpen={isOpen}
+              autoDetectOnMount={
+                !session.saved_address && !location?.latitude && !session.customer_lat
+              }
+              heightClassName="h-52"
               onCoordsChange={(lat, lng) => {
                 setPinLat(lat);
                 setPinLng(lng);
@@ -806,7 +1046,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                  House No. / Flat / Landmark
+                  House No. / Street / Landmark
                 </label>
                 <input
                   type="text"

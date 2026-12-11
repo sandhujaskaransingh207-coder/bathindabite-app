@@ -53,15 +53,17 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     return {
       matchedRestaurants: restaurants.filter(
         (r) =>
-          r.name.toLowerCase().includes(q) ||
-          r.locality.toLowerCase().includes(q) ||
-          r.cuisines.some((c) => c.toLowerCase().includes(q))
+          String(r.name || '').toLowerCase().includes(q) ||
+          String(r.locality || '').toLowerCase().includes(q) ||
+          (Array.isArray(r.cuisines) ? r.cuisines : []).some((c) =>
+            String(c || '').toLowerCase().includes(q)
+          )
       ),
       matchedDishes: menuItems.filter(
         (m) =>
-          m.name.toLowerCase().includes(q) ||
-          m.category.toLowerCase().includes(q) ||
-          m.description.toLowerCase().includes(q)
+          String(m.name || '').toLowerCase().includes(q) ||
+          String(m.category || '').toLowerCase().includes(q) ||
+          String(m.description || '').toLowerCase().includes(q)
       ),
     };
   }, [query, restaurants, menuItems]);

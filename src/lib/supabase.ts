@@ -1,6 +1,17 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { SAMPLE_MENU_ITEMS, SAMPLE_RESTAURANTS } from '../data/bathindaData';
-import { CustomerSession, MenuItem, Order, OrderStatus, Restaurant } from '../types';
+import {
+  SAMPLE_GROCERY_ITEMS,
+  SAMPLE_MENU_ITEMS,
+  SAMPLE_RESTAURANTS,
+} from '../data/bathindaData';
+import {
+  CustomerSession,
+  GroceryItem,
+  MenuItem,
+  Order,
+  OrderStatus,
+  Restaurant,
+} from '../types';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -49,6 +60,14 @@ export function getSavedSession(): CustomerSession | null {
       saved_address: parsed.saved_address || '',
       house_landmark: parsed.house_landmark || '',
       locality: parsed.locality || 'Model Town Phase 1',
+      customer_lat:
+        parsed.customer_lat != null && Number.isFinite(Number(parsed.customer_lat))
+          ? Number(parsed.customer_lat)
+          : null,
+      customer_lng:
+        parsed.customer_lng != null && Number.isFinite(Number(parsed.customer_lng))
+          ? Number(parsed.customer_lng)
+          : null,
       verified_at: parsed.verified_at || new Date().toISOString(),
       is_logged_in: true,
     };
@@ -81,6 +100,8 @@ export async function upsertCustomerProfile(customer: {
   saved_address: string;
   house_landmark?: string;
   locality: string;
+  customer_lat?: number | null;
+  customer_lng?: number | null;
 }): Promise<void> {
   const existing = getSavedSession();
   const isSameUser = existing?.phone === customer.phone;
@@ -109,12 +130,28 @@ export async function upsertCustomerProfile(customer: {
   const resolvedLocality =
     customer.locality || (isSameUser ? existing?.locality : '') || 'Model Town Phase 1';
 
+  const resolvedLat =
+    customer.customer_lat !== undefined
+      ? customer.customer_lat
+      : isSameUser
+        ? existing?.customer_lat ?? null
+        : null;
+
+  const resolvedLng =
+    customer.customer_lng !== undefined
+      ? customer.customer_lng
+      : isSameUser
+        ? existing?.customer_lng ?? null
+        : null;
+
   saveSessionLocally({
     phone: customer.phone,
     name: resolvedName,
     saved_address: resolvedAddress,
     house_landmark: resolvedLandmark,
     locality: resolvedLocality,
+    customer_lat: resolvedLat,
+    customer_lng: resolvedLng,
     verified_at:
       (isSameUser ? existing?.verified_at : undefined) || new Date().toISOString(),
     is_logged_in: true,
@@ -122,15 +159,30 @@ export async function upsertCustomerProfile(customer: {
 
   if (!supabase) return;
   try {
-    await supabase.from('customers').upsert(
+    const { error } = await supabase.from('customers').upsert(
       {
         phone: customer.phone,
         name: resolvedName,
         saved_address: resolvedAddress,
         locality: resolvedLocality,
+        customer_lat: resolvedLat,
+        customer_lng: resolvedLng,
       },
       { onConflict: 'phone' }
     );
+
+    if (error) {
+      // Fallback if customer_lat/customer_lng columns haven't been added yet
+      await supabase.from('customers').upsert(
+        {
+          phone: customer.phone,
+          name: resolvedName,
+          saved_address: resolvedAddress,
+          locality: resolvedLocality,
+        },
+        { onConflict: 'phone' }
+      );
+    }
   } catch {
     // fallback already saved locally
   }
@@ -144,7 +196,7 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
   try {
     const { data, error } = await supabase
       .from('customers')
-      .select('phone, name, saved_address, locality, created_at')
+      .select('*')
       .eq('phone', phone)
       .maybeSingle();
 
@@ -155,12 +207,23 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
         ? data.name
         : matchingLocal?.name || data.name || 'Bathinda Foodie';
 
+    const dbLat =
+      data.customer_lat != null && Number.isFinite(Number(data.customer_lat))
+        ? Number(data.customer_lat)
+        : null;
+    const dbLng =
+      data.customer_lng != null && Number.isFinite(Number(data.customer_lng))
+        ? Number(data.customer_lng)
+        : null;
+
     const merged: CustomerSession = {
       phone: data.phone,
       name: mergedName,
       saved_address: matchingLocal?.saved_address || data.saved_address || '',
       house_landmark: matchingLocal?.house_landmark || '',
       locality: matchingLocal?.locality || data.locality || 'Model Town Phase 1',
+      customer_lat: matchingLocal?.customer_lat ?? dbLat,
+      customer_lng: matchingLocal?.customer_lng ?? dbLng,
       verified_at:
         matchingLocal?.verified_at || data.created_at || new Date().toISOString(),
       is_logged_in: true,
@@ -193,9 +256,11 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
       return {
         id: row.id,
         restaurant_id: row.restaurant_id ? String(row.restaurant_id) : undefined,
-        name: row.name,
-        locality: row.locality,
-        cuisines: Array.isArray(row.cuisines) ? row.cuisines : [],
+        name: String(row.name || sampleMatch?.name || 'Bathinda Kitchen'),
+        locality: String(row.locality || sampleMatch?.locality || 'Bathinda'),
+        cuisines: Array.isArray(row.cuisines)
+          ? row.cuisines.filter(Boolean).map(String)
+          : sampleMatch?.cuisines || [],
         image_url: row.image_url || sampleMatch?.image_url || SAMPLE_RESTAURANTS[0].image_url,
         is_open: Boolean(row.is_open),
         rating: Number(row.rating) || 4.2,
@@ -212,10 +277,55 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
           row.longitude != null && Number.isFinite(Number(row.longitude))
             ? Number(row.longitude)
             : null,
+        paired_grocery_store_id: row.paired_grocery_store_id
+          ? String(row.paired_grocery_store_id)
+          : null,
       };
     });
   } catch {
     return SAMPLE_RESTAURANTS;
+  }
+}
+
+export async function fetchGroceryItems(
+  pairedGroceryStoreId?: string | null
+): Promise<GroceryItem[]> {
+  if (!pairedGroceryStoreId) return [];
+  if (!supabase) return SAMPLE_GROCERY_ITEMS;
+
+  try {
+    const { data, error } = await supabase
+      .from('grocery_items')
+      .select('*')
+      .eq('in_stock', true);
+
+    if (error || !data) return [];
+
+    const mapped: GroceryItem[] = data.map((row) => {
+      const storeRef = row.grocery_store_id ?? row.store_id ?? null;
+      return {
+        id: String(row.id),
+        grocery_store_id: storeRef ? String(storeRef) : null,
+        name: String(row.name || 'Daily Essential'),
+        category: row.category ? String(row.category) : 'Daily Essentials',
+        unit: row.unit ? String(row.unit) : '',
+        price: Number(row.price) || 0,
+        image_url: row.image_url ? String(row.image_url) : undefined,
+        in_stock: row.in_stock !== false,
+      };
+    });
+
+    const hasStoreScoping = mapped.some((item) => Boolean(item.grocery_store_id));
+    if (!hasStoreScoping) {
+      return mapped;
+    }
+
+    return mapped.filter(
+      (item) =>
+        item.grocery_store_id === pairedGroceryStoreId || !item.grocery_store_id
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -227,9 +337,9 @@ export async function fetchAllMenuItems(): Promise<MenuItem[]> {
     return data.map((row) => ({
       id: row.id,
       restaurant_id: row.restaurant_id,
-      name: row.name,
-      category: row.category,
-      price: Number(row.price),
+      name: String(row.name || 'Special Dish'),
+      category: String(row.category || 'Recommended'),
+      price: Number(row.price) || 0,
       other_app_price:
         row.other_app_price != null && Number(row.other_app_price) > 0
           ? Number(row.other_app_price)
@@ -239,7 +349,7 @@ export async function fetchAllMenuItems(): Promise<MenuItem[]> {
           ? Number(row.rating)
           : undefined,
       is_veg: Boolean(row.is_veg),
-      description: row.description || '',
+      description: String(row.description || ''),
       image_url: row.image_url || SAMPLE_RESTAURANTS[0].image_url,
       in_stock: row.in_stock !== false,
       is_recommended: Boolean(row.is_recommended),
@@ -290,6 +400,11 @@ export async function createOrder(
     items: normalizedItems,
     distance_km: payload.distance_km ?? null,
     delivery_tip: payload.delivery_tip ?? 0,
+    grocery_store_id: payload.grocery_store_id ?? null,
+    grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
+    grocery_total: payload.grocery_total ?? 0,
+    grocery_addon_fee: payload.grocery_addon_fee ?? 0,
+    grocery_picked_up: payload.grocery_picked_up ?? false,
     total_amount: payload.grand_total,
     payout: payload.item_total,
     razorpay_payment_id: payload.razorpay_payment_id ?? null,
@@ -318,6 +433,11 @@ export async function createOrder(
         distance_km: payload.distance_km ?? null,
         platform_fee: payload.platform_fee,
         delivery_tip: payload.delivery_tip ?? 0,
+        grocery_store_id: payload.grocery_store_id ?? null,
+        grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
+        grocery_total: payload.grocery_total ?? 0,
+        grocery_addon_fee: payload.grocery_addon_fee ?? 0,
+        grocery_picked_up: payload.grocery_picked_up ?? false,
         grand_total: payload.grand_total,
         total_amount: payload.grand_total,
         payout: payload.item_total,
@@ -414,6 +534,11 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
               : Array.isArray(row.items)
                 ? row.items
                 : [],
+          grocery_store_id: row.grocery_store_id ? String(row.grocery_store_id) : null,
+          grocery_items: Array.isArray(row.grocery_items) ? row.grocery_items : [],
+          grocery_total: Number(row.grocery_total ?? 0),
+          grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
+          grocery_picked_up: Boolean(row.grocery_picked_up),
           grand_total: Number(row.grand_total ?? row.total_amount ?? 0),
         })) as Order[];
       }

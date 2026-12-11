@@ -6,41 +6,62 @@ import {
   LOCALITY_COORDS,
   saveLocation,
 } from '../lib/location';
-import { LocationData } from '../types';
+import { upsertCustomerProfile } from '../lib/supabase';
+import { CustomerSession, LocationData } from '../types';
 import { DoorstepPinResult, LeafletDoorstepPicker } from './LeafletDoorstepPicker';
 
 interface LocationSheetProps {
   isOpen: boolean;
   onClose: () => void;
   currentLocation: LocationData | null;
+  session: CustomerSession;
   onSaveLocation: (loc: LocationData) => void;
+  onSessionUpdated: (next: CustomerSession) => void;
+}
+
+function stripStreetPrefix(fullAddress: string, landmark?: string): string {
+  const cleanAddr = fullAddress.trim();
+  const cleanLandmark = (landmark || '').trim();
+  if (!cleanAddr || !cleanLandmark) return cleanAddr;
+  if (cleanAddr.toLowerCase().startsWith(cleanLandmark.toLowerCase())) {
+    return cleanAddr.slice(cleanLandmark.length).replace(/^[\s,]+/, '').trim();
+  }
+  return cleanAddr;
 }
 
 export const LocationSheet: React.FC<LocationSheetProps> = ({
   isOpen,
   onClose,
   currentLocation,
+  session,
   onSaveLocation,
+  onSessionUpdated,
 }) => {
   const [pinLat, setPinLat] = useState<number>(
-    currentLocation?.latitude ?? BATHINDA_CENTER.lat
+    currentLocation?.latitude ?? session.customer_lat ?? BATHINDA_CENTER.lat
   );
   const [pinLng, setPinLng] = useState<number>(
-    currentLocation?.longitude ?? BATHINDA_CENTER.lng
+    currentLocation?.longitude ?? session.customer_lng ?? BATHINDA_CENTER.lng
   );
   const [pinLabel, setPinLabel] = useState<string>(
-    currentLocation?.label || 'Bathinda, Punjab'
+    currentLocation?.label || `${session.locality || 'Model Town Phase 1'}, Bathinda`
   );
   const [locality, setLocality] = useState<string>(
-    currentLocation?.locality || 'Model Town Phase 1'
+    currentLocation?.locality || session.locality || 'Model Town Phase 1'
   );
-  const [streetAddress, setStreetAddress] = useState<string>(
-    currentLocation?.full_address || ''
+  const [houseStreetInput, setHouseStreetInput] = useState<string>(
+    session.house_landmark || ''
   );
-  const [houseLandmark, setHouseLandmark] = useState<string>('');
+  const [streetAddress, setStreetAddress] = useState<string>(() =>
+    stripStreetPrefix(
+      currentLocation?.full_address || session.saved_address || '',
+      session.house_landmark
+    )
+  );
   const [pinSource, setPinSource] = useState<'gps' | 'manual'>(
     currentLocation?.source || 'gps'
   );
+  const [savingLocation, setSavingLocation] = useState(false);
   const [externalCenter, setExternalCenter] = useState<{
     lat: number;
     lng: number;
@@ -49,11 +70,16 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setPinLat(currentLocation?.latitude ?? BATHINDA_CENTER.lat);
-      setPinLng(currentLocation?.longitude ?? BATHINDA_CENTER.lng);
-      setLocality(currentLocation?.locality || 'Model Town Phase 1');
-      if (currentLocation?.full_address) {
-        setStreetAddress(currentLocation.full_address);
+      setPinLat(currentLocation?.latitude ?? session.customer_lat ?? BATHINDA_CENTER.lat);
+      setPinLng(currentLocation?.longitude ?? session.customer_lng ?? BATHINDA_CENTER.lng);
+      setLocality(currentLocation?.locality || session.locality || 'Model Town Phase 1');
+      setHouseStreetInput(session.house_landmark || '');
+      const initialStreet = stripStreetPrefix(
+        currentLocation?.full_address || session.saved_address || '',
+        session.house_landmark
+      );
+      if (initialStreet) {
+        setStreetAddress(initialStreet);
       }
     }
   }, [isOpen]);
@@ -69,14 +95,21 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
     setPinSource(res.source);
   };
 
-  const handleConfirmLocation = () => {
-    const combinedAddress = [houseLandmark.trim(), streetAddress.trim()]
-      .filter(Boolean)
-      .join(', ');
+  const handleConfirmLocation = async () => {
+    setSavingLocation(true);
+    const trimmedLandmark = houseStreetInput.trim();
+    const trimmedStreet = streetAddress.trim();
+
+    const combinedAddress =
+      trimmedLandmark &&
+      trimmedStreet &&
+      !trimmedStreet.toLowerCase().startsWith(trimmedLandmark.toLowerCase())
+        ? `${trimmedLandmark}, ${trimmedStreet}`
+        : trimmedLandmark || trimmedStreet || `${locality}, Bathinda, Punjab`;
 
     const finalLocation: LocationData = {
       label: pinLabel || `${locality}, Bathinda`,
-      full_address: combinedAddress || `${locality}, Bathinda, Punjab`,
+      full_address: combinedAddress,
       locality,
       latitude: pinLat,
       longitude: pinLng,
@@ -85,8 +118,21 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
       updated_at: new Date().toISOString(),
     };
 
+    const updatedSession: CustomerSession = {
+      ...session,
+      saved_address: combinedAddress,
+      house_landmark: trimmedLandmark,
+      locality,
+      customer_lat: pinLat,
+      customer_lng: pinLng,
+      is_logged_in: true,
+    };
+
     saveLocation(finalLocation);
+    await upsertCustomerProfile(updatedSession);
+    onSessionUpdated(updatedSession);
     onSaveLocation(finalLocation);
+    setSavingLocation(false);
     onClose();
   };
 
@@ -107,7 +153,7 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
                 Pin Your Bathinda Doorstep
               </h3>
               <p className="text-xs text-neutral-500">
-                Exact GPS coordinates help riders reach your home faster
+                Drop the red pin directly on your rooftop or gate
               </p>
             </div>
             <button
@@ -122,12 +168,13 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
         </div>
 
         <div className="p-4 overflow-y-auto space-y-4">
-          {/* Interactive Leaflet + OpenStreetMap Picker */}
+          {/* Interactive Satellite + Street Labels Leaflet Doorstep Picker */}
           <LeafletDoorstepPicker
-            initialLat={currentLocation?.latitude}
-            initialLng={currentLocation?.longitude}
-            autoDetectOnMount={true}
-            heightClassName="h-56"
+            initialLat={currentLocation?.latitude ?? session.customer_lat}
+            initialLng={currentLocation?.longitude ?? session.customer_lng}
+            isOpen={isOpen}
+            autoDetectOnMount={!currentLocation?.latitude && !session.customer_lat}
+            heightClassName="h-60"
             externalCenter={externalCenter}
             onCoordsChange={(lat, lng) => {
               setPinLat(lat);
@@ -136,40 +183,41 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
             onPinResolved={handlePinResolved}
           />
 
-          {/* Auto-Filled Street Address + House No./Landmark */}
+          {/* Address Input & Confirm Save */}
           <div className="space-y-2.5 rounded-2xl bg-[#F4F5F7] p-3.5">
             <div>
-              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                House No. / Flat / Landmark (Optional)
+              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                House No. / Street / Landmark
               </label>
               <input
                 type="text"
-                value={houseLandmark}
-                onChange={(e) => setHouseLandmark(e.target.value)}
-                placeholder="e.g. H.No 42, Near Gol Diggi"
-                className="w-full min-h-[42px] rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:outline-none"
+                value={houseStreetInput}
+                onChange={(e) => setHouseStreetInput(e.target.value)}
+                placeholder="e.g. House No. 114, Street 4, Near Gol Diggi"
+                className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                Street / Area Address (Auto-filled from map pin)
+                Area / Colony (Auto-filled from map pin)
               </label>
               <textarea
                 rows={2}
                 value={streetAddress}
                 onChange={(e) => setStreetAddress(e.target.value)}
-                placeholder="Move map pin or type street/area in Bathinda"
+                placeholder="Move satellite map pin or type street/area in Bathinda"
                 className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-medium text-[#1C1C1C] focus:border-[#E23744] focus:outline-none"
               />
             </div>
 
             <button
               type="button"
-              onClick={handleConfirmLocation}
-              className="w-full min-h-[48px] rounded-xl bg-[#E23744] text-white font-display text-sm font-extrabold shadow-md shadow-[#E23744]/20 active:scale-[0.98] transition-transform"
+              disabled={savingLocation}
+              onClick={() => void handleConfirmLocation()}
+              className="w-full min-h-[48px] rounded-xl bg-[#E23744] text-white font-display text-sm font-extrabold shadow-md shadow-[#E23744]/20 active:scale-[0.98] transition-transform disabled:opacity-65"
             >
-              Confirm Doorstep Location
+              {savingLocation ? 'Saving Doorstep Location...' : 'Confirm Doorstep Location'}
             </button>
           </div>
 

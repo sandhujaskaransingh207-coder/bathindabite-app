@@ -27,6 +27,24 @@ export interface Restaurant {
   delivery_minutes_max: number;
   latitude?: number | null;
   longitude?: number | null;
+  paired_grocery_store_id?: string | null;
+}
+
+export interface GroceryItem {
+  id: string;
+  grocery_store_id?: string | null;
+  name: string;
+  category?: string;
+  unit?: string;
+  price: number;
+  image_url?: string;
+  in_stock: boolean;
+}
+
+export interface OrderGroceryItem {
+  name: string;
+  qty: number;
+  price: number;
 }
 
 export interface MenuItem {
@@ -77,6 +95,11 @@ export interface Order {
   distance_km?: number | null;
   platform_fee: number;
   delivery_tip?: number;
+  grocery_store_id?: string | null;
+  grocery_items?: OrderGroceryItem[];
+  grocery_total?: number;
+  grocery_addon_fee?: number;
+  grocery_picked_up?: boolean;
   grand_total: number;
   total_amount?: number;
   payout?: number;
@@ -94,6 +117,8 @@ export interface CustomerSession {
   saved_address: string;
   house_landmark?: string;
   locality: string;
+  customer_lat?: number | null;
+  customer_lng?: number | null;
   verified_at: string;
   is_logged_in?: boolean;
 }

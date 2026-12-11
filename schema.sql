@@ -9,6 +9,8 @@ create table if not exists public.customers (
   name text not null default 'Bathinda Foodie',
   saved_address text default '',
   locality text default 'Model Town Phase 1',
+  customer_lat double precision,
+  customer_lng double precision,
   created_at timestamptz not null default now()
 );
 
@@ -28,6 +30,7 @@ create table if not exists public.restaurants (
   starting_price integer not null default 99,
   latitude double precision,
   longitude double precision,
+  paired_grocery_store_id text,
   created_at timestamptz not null default now()
 );
 
@@ -66,6 +69,11 @@ create table if not exists public.orders (
   distance_km double precision,
   platform_fee integer not null default 18,
   delivery_tip integer not null default 0,
+  grocery_store_id text,
+  grocery_items jsonb not null default '[]'::jsonb,
+  grocery_total integer not null default 0,
+  grocery_addon_fee integer not null default 0,
+  grocery_picked_up boolean not null default false,
   grand_total integer not null,
   total_amount integer,
   payout integer,
@@ -79,6 +87,19 @@ create table if not exists public.orders (
   created_at timestamptz not null default now()
 );
 
+-- 5. Daily Essentials Grocery Items table
+create table if not exists public.grocery_items (
+  id text primary key,
+  grocery_store_id text,
+  name text not null,
+  category text default 'Daily Essentials',
+  unit text default '',
+  price integer not null,
+  image_url text,
+  in_stock boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
 create index if not exists idx_orders_customer_phone on public.orders (customer_phone, created_at desc);
 create index if not exists idx_menu_items_restaurant on public.menu_items (restaurant_id);
 
@@ -86,6 +107,7 @@ create index if not exists idx_menu_items_restaurant on public.menu_items (resta
 alter table public.customers enable row level security;
 alter table public.restaurants enable row level security;
 alter table public.menu_items enable row level security;
+alter table public.grocery_items enable row level security;
 alter table public.orders enable row level security;
 
 drop policy if exists "Public read restaurants" on public.restaurants;
@@ -93,6 +115,9 @@ create policy "Public read restaurants" on public.restaurants for select using (
 
 drop policy if exists "Public read menu_items" on public.menu_items;
 create policy "Public read menu_items" on public.menu_items for select using (true);
+
+drop policy if exists "Public read grocery_items" on public.grocery_items;
+create policy "Public read grocery_items" on public.grocery_items for select using (true);
 
 drop policy if exists "Customer upsert own profile" on public.customers;
 create policy "Customer upsert own profile" on public.customers for all using (true) with check (true);

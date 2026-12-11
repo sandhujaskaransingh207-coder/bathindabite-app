@@ -244,6 +244,36 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               ))}
             </div>
 
+            {Array.isArray(pending.payload.grocery_items) &&
+              pending.payload.grocery_items.length > 0 && (
+                <div className="pt-2 border-t border-neutral-200/80 space-y-1">
+                  <p className="text-[11px] font-bold text-[#24963F]">
+                    Daily Essentials Add-On
+                  </p>
+                  {pending.payload.grocery_items.map((g, idx) => (
+                    <div
+                      key={`${g.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 text-neutral-700"
+                    >
+                      <span className="truncate font-medium">
+                        {g.qty} × {g.name}
+                      </span>
+                      <span className="font-semibold tabular-nums shrink-0">
+                        ₹{g.price * g.qty}
+                      </span>
+                    </div>
+                  ))}
+                  {(pending.payload.grocery_addon_fee ?? 0) > 0 && (
+                    <div className="flex items-center justify-between text-neutral-600">
+                      <span>Multi-Stop Rider Fee</span>
+                      <span className="font-semibold tabular-nums">
+                        ₹{pending.payload.grocery_addon_fee}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
             <div className="pt-2 border-t border-neutral-200/80 text-neutral-600 space-y-1">
               {(pending.payload.delivery_tip ?? 0) > 0 && (
                 <div className="flex items-center justify-between text-[#FF5200] font-bold">
@@ -419,6 +449,35 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 </div>
               ))}
             </div>
+
+            {Array.isArray(order.grocery_items) && order.grocery_items.length > 0 && (
+              <div className="pt-2 border-t border-neutral-200/80 space-y-1">
+                <p className="text-[11px] font-bold text-[#24963F]">
+                  Daily Essentials Add-On
+                </p>
+                {order.grocery_items.map((g, idx) => (
+                  <div
+                    key={`${g.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 text-neutral-700"
+                  >
+                    <span className="truncate font-medium">
+                      {g.qty} × {g.name}
+                    </span>
+                    <span className="font-semibold tabular-nums shrink-0">
+                      ₹{g.price * g.qty}
+                    </span>
+                  </div>
+                ))}
+                {(order.grocery_addon_fee ?? 0) > 0 && (
+                  <div className="flex items-center justify-between text-neutral-600">
+                    <span>Multi-Stop Rider Fee</span>
+                    <span className="font-semibold tabular-nums">
+                      ₹{order.grocery_addon_fee}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="pt-2 border-t border-neutral-200/80 text-neutral-600 space-y-1">
               {(order.delivery_tip ?? 0) > 0 && (

@@ -83,8 +83,8 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         if (
-          !item.name.toLowerCase().includes(q) &&
-          !item.description.toLowerCase().includes(q)
+          !String(item.name || '').toLowerCase().includes(q) &&
+          !String(item.description || '').toLowerCase().includes(q)
         ) {
           return false;
         }
