@@ -7,26 +7,20 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "theme_color": "#ea580c",
-  "background_color": "#ffffff",
+  "theme_color": "#FF4500",
+  "background_color": "#FF4500",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "https://hoehzjodwurcuesqbsgg.supabase.co/storage/v1/object/public/app_assets/WhatsApp%20Image%202026-12-11%20at%201.16.18%20PM.jpeg",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "https://hoehzjodwurcuesqbsgg.supabase.co/storage/v1/object/public/app_assets/WhatsApp%20Image%202026-12-11%20at%201.16.18%20PM.jpeg",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
-    },
-    {
-      "src": "/pwa-maskable-512x512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ]
 }

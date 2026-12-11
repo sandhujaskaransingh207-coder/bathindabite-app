@@ -159,7 +159,7 @@ export const HomePWAInstallBanner: React.FC<{ isCartBarVisible?: boolean }> = ({
         <div className="rounded-2xl bg-white border border-orange-200 shadow-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <img
-              src="/pwa-192x192.png"
+              src="https://hoehzjodwurcuesqbsgg.supabase.co/storage/v1/object/public/app_assets/WhatsApp%20Image%202026-12-11%20at%201.16.18%20PM.jpeg"
               alt="BathindaBite App"
               referrerPolicy="no-referrer"
               className="w-9 h-9 rounded-xl shrink-0 border border-orange-100 object-cover"
