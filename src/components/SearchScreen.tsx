@@ -7,6 +7,7 @@ import { VegBadge } from './VegBadge';
 interface SearchScreenProps {
   restaurants: Restaurant[];
   menuItems: MenuItem[];
+  loading?: boolean;
   cart: CartItem[];
   onSelectRestaurant: (restaurant: Restaurant) => void;
   onAddItem: (item: MenuItem) => void;
@@ -26,6 +27,7 @@ const POPULAR_CRAVINGS = [
 export const SearchScreen: React.FC<SearchScreenProps> = ({
   restaurants,
   menuItems,
+  loading = false,
   cart,
   onSelectRestaurant,
   onAddItem,
@@ -126,11 +128,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                       key={rest.id}
                       type="button"
                       onClick={() => onSelectRestaurant(rest)}
-                      className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+                      className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-95 transition-transform"
                     >
                       <img
                         src={rest.image_url}
                         alt={rest.name}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-16 h-16 rounded-xl object-cover shrink-0"
                       />
@@ -204,6 +208,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                           <img
                             src={dish.image_url}
                             alt={dish.name}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-16 h-16 rounded-xl object-cover"
                           />
@@ -248,7 +254,25 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </section>
             )}
 
-            {matchedRestaurants.length === 0 && matchedDishes.length === 0 && (
+            {loading && matchedDishes.length === 0 && (
+              <div className="space-y-2.5" aria-label="Searching dishes">
+                {[0, 1].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-white p-3.5 shadow-sm flex items-center justify-between gap-3 animate-pulse"
+                  >
+                    <div className="flex-1 space-y-2">
+                      <div className="h-3 w-24 rounded bg-neutral-200" />
+                      <div className="h-4 w-40 rounded bg-neutral-200" />
+                      <div className="h-3 w-16 rounded bg-neutral-100" />
+                    </div>
+                    <div className="w-16 h-16 rounded-xl bg-neutral-200 shrink-0" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!loading && matchedRestaurants.length === 0 && matchedDishes.length === 0 && (
               <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
                 <p className="font-display font-bold text-[#1C1C1C]">
                   No results for &ldquo;{query}&rdquo;

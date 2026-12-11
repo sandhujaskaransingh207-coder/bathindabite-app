@@ -26,6 +26,29 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
+const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
+
+export function getCachedRestaurants(): Restaurant[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_RESTAURANTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return [];
+    return parsed as Restaurant[];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRestaurantsCache(restaurants: Restaurant[]): void {
+  try {
+    if (Array.isArray(restaurants) && restaurants.length > 0) {
+      localStorage.setItem(LOCAL_RESTAURANTS_CACHE_KEY, JSON.stringify(restaurants));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function readLocalOrders(): Order[] {
   try {
@@ -236,54 +259,96 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
 }
 
 export async function fetchRestaurants(): Promise<Restaurant[]> {
-  if (!supabase) return SAMPLE_RESTAURANTS;
+  if (!supabase) {
+    saveRestaurantsCache(SAMPLE_RESTAURANTS);
+    return SAMPLE_RESTAURANTS;
+  }
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('restaurants')
       .select('*')
       .order('is_open', { ascending: false })
       .order('rating', { ascending: false });
 
-    if (error || !data || data.length === 0) return SAMPLE_RESTAURANTS;
+    if (error) {
+      const retry = await supabase.from('restaurants').select('*');
+      data = retry.data;
+      error = retry.error;
+    }
 
-    return data.map((row) => {
-      const sampleMatch = SAMPLE_RESTAURANTS.find(
-        (s) => s.id === row.id || s.id === row.restaurant_id
-      );
-      const timeStr = String(row.delivery_time || '25-30 mins');
-      const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
-      const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : sampleMatch?.delivery_minutes_max || 30;
-      return {
-        id: row.id,
-        restaurant_id: row.restaurant_id ? String(row.restaurant_id) : undefined,
-        name: String(row.name || sampleMatch?.name || 'Bathinda Kitchen'),
-        locality: String(row.locality || sampleMatch?.locality || 'Bathinda'),
-        cuisines: Array.isArray(row.cuisines)
-          ? row.cuisines.filter(Boolean).map(String)
-          : sampleMatch?.cuisines || [],
-        image_url: row.image_url || sampleMatch?.image_url || SAMPLE_RESTAURANTS[0].image_url,
-        is_open: Boolean(row.is_open),
-        rating: Number(row.rating) || 4.2,
-        delivery_time: timeStr,
-        min_order: Number(row.min_order) || 99,
-        is_pure_veg: Boolean(row.is_pure_veg),
-        starting_price: Number(row.starting_price) || sampleMatch?.starting_price || 99,
-        delivery_minutes_max: maxMin,
-        latitude:
-          row.latitude != null && Number.isFinite(Number(row.latitude))
-            ? Number(row.latitude)
+    if (error || !data || data.length === 0) {
+      const cached = getCachedRestaurants();
+      if (cached.length > 0) return cached;
+      saveRestaurantsCache(SAMPLE_RESTAURANTS);
+      return SAMPLE_RESTAURANTS;
+    }
+
+    const mapped = data
+      .map((row) => {
+        const sampleMatch = SAMPLE_RESTAURANTS.find(
+          (s) => s.id === row.id || s.id === row.restaurant_id
+        );
+        const timeStr = String(row.delivery_time || '25-30 mins');
+        const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
+        const maxMin = maxMinMatch
+          ? parseInt(maxMinMatch[1], 10)
+          : sampleMatch?.delivery_minutes_max || 30;
+        const isOpen =
+          row.is_open !== undefined && row.is_open !== null
+            ? Boolean(row.is_open)
+            : row.is_active !== undefined && row.is_active !== null
+              ? Boolean(row.is_active)
+              : true;
+        const isPureVeg =
+          row.is_pure_veg !== undefined && row.is_pure_veg !== null
+            ? Boolean(row.is_pure_veg)
+            : row.is_veg !== undefined && row.is_veg !== null
+              ? Boolean(row.is_veg)
+              : Boolean(sampleMatch?.is_pure_veg);
+
+        return {
+          id: String(row.id),
+          restaurant_id: row.restaurant_id ? String(row.restaurant_id) : undefined,
+          name: String(row.name || sampleMatch?.name || 'Bathinda Kitchen'),
+          locality: String(
+            row.locality || row.address || sampleMatch?.locality || 'Bathinda'
+          ),
+          cuisines: Array.isArray(row.cuisines)
+            ? row.cuisines.filter(Boolean).map(String)
+            : sampleMatch?.cuisines || [],
+          image_url:
+            row.image_url || sampleMatch?.image_url || SAMPLE_RESTAURANTS[0].image_url,
+          is_open: isOpen,
+          rating: Number(row.rating) || 4.2,
+          delivery_time: timeStr,
+          min_order: Number(row.min_order) || 99,
+          is_pure_veg: isPureVeg,
+          starting_price:
+            Number(row.starting_price) || sampleMatch?.starting_price || 99,
+          delivery_minutes_max: maxMin,
+          latitude:
+            row.latitude != null && Number.isFinite(Number(row.latitude))
+              ? Number(row.latitude)
+              : null,
+          longitude:
+            row.longitude != null && Number.isFinite(Number(row.longitude))
+              ? Number(row.longitude)
+              : null,
+          paired_grocery_store_id: row.paired_grocery_store_id
+            ? String(row.paired_grocery_store_id)
             : null,
-        longitude:
-          row.longitude != null && Number.isFinite(Number(row.longitude))
-            ? Number(row.longitude)
-            : null,
-        paired_grocery_store_id: row.paired_grocery_store_id
-          ? String(row.paired_grocery_store_id)
-          : null,
-      };
-    });
+        };
+      })
+      .sort((a, b) => {
+        if (a.is_open !== b.is_open) return a.is_open ? -1 : 1;
+        return b.rating - a.rating;
+      });
+
+    saveRestaurantsCache(mapped);
+    return mapped;
   } catch {
-    return SAMPLE_RESTAURANTS;
+    const cached = getCachedRestaurants();
+    return cached.length > 0 ? cached : SAMPLE_RESTAURANTS;
   }
 }
 
@@ -329,31 +394,61 @@ export async function fetchGroceryItems(
   }
 }
 
+function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
+  return {
+    id: String(row.id),
+    restaurant_id: String(row.restaurant_id || ''),
+    name: String(row.name || 'Special Dish'),
+    category: String(row.category || 'Recommended'),
+    price: Number(row.price) || 0,
+    other_app_price:
+      row.other_app_price != null && Number(row.other_app_price) > 0
+        ? Number(row.other_app_price)
+        : undefined,
+    rating:
+      row.rating != null && Number(row.rating) > 0
+        ? Number(row.rating)
+        : undefined,
+    is_veg: Boolean(row.is_veg),
+    description: String(row.description || ''),
+    image_url: String(row.image_url || SAMPLE_RESTAURANTS[0].image_url),
+    in_stock: row.in_stock !== false,
+    is_recommended: Boolean(row.is_recommended),
+  };
+}
+
+export async function fetchMenuItemsByRestaurant(
+  restaurantId: string,
+  altRestaurantId?: string
+): Promise<MenuItem[]> {
+  const ids = Array.from(
+    new Set([restaurantId, altRestaurantId].filter((v): v is string => Boolean(v)))
+  );
+  if (ids.length === 0) return [];
+  const sampleFallback = SAMPLE_MENU_ITEMS.filter((m) => ids.includes(m.restaurant_id));
+  if (!supabase) return sampleFallback;
+
+  try {
+    const query = supabase.from('menu_items').select('*');
+    const { data, error } =
+      ids.length > 1
+        ? await query.in('restaurant_id', ids)
+        : await query.eq('restaurant_id', ids[0]);
+
+    if (error || !data) return sampleFallback;
+    if (data.length === 0) return sampleFallback;
+    return data.map((row) => mapMenuItemRow(row as Record<string, unknown>));
+  } catch {
+    return sampleFallback;
+  }
+}
+
 export async function fetchAllMenuItems(): Promise<MenuItem[]> {
   if (!supabase) return SAMPLE_MENU_ITEMS;
   try {
     const { data, error } = await supabase.from('menu_items').select('*');
     if (error || !data || data.length === 0) return SAMPLE_MENU_ITEMS;
-    return data.map((row) => ({
-      id: row.id,
-      restaurant_id: row.restaurant_id,
-      name: String(row.name || 'Special Dish'),
-      category: String(row.category || 'Recommended'),
-      price: Number(row.price) || 0,
-      other_app_price:
-        row.other_app_price != null && Number(row.other_app_price) > 0
-          ? Number(row.other_app_price)
-          : undefined,
-      rating:
-        row.rating != null && Number(row.rating) > 0
-          ? Number(row.rating)
-          : undefined,
-      is_veg: Boolean(row.is_veg),
-      description: String(row.description || ''),
-      image_url: row.image_url || SAMPLE_RESTAURANTS[0].image_url,
-      in_stock: row.in_stock !== false,
-      is_recommended: Boolean(row.is_recommended),
-    }));
+    return data.map((row) => mapMenuItemRow(row as Record<string, unknown>));
   } catch {
     return SAMPLE_MENU_ITEMS;
   }

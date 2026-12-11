@@ -11,7 +11,17 @@
   body {
     font-family: var(--font-sans);
     overscroll-behavior-y: contain;
+    touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {

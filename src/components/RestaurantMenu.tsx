@@ -17,6 +17,7 @@ import { VegBadge } from './VegBadge';
 interface RestaurantMenuProps {
   restaurant: Restaurant;
   items: MenuItem[];
+  loading?: boolean;
   cart: CartItem[];
   hasCartItems: boolean;
   isCartBarVisible?: boolean;
@@ -30,6 +31,7 @@ const CATEGORY_ORDER = ['Recommended', 'Starters', 'Main Course', 'Breads', 'Bev
 export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   restaurant,
   items,
+  loading = false,
   cart,
   hasCartItems,
   isCartBarVisible,
@@ -149,7 +151,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               type="button"
               onClick={onBack}
               aria-label="Back to restaurants"
-              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 shrink-0"
+              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 shrink-0 active:scale-95 transition-transform"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -168,7 +170,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                 if (showSearch) setSearchQuery('');
               }}
               aria-label="Search inside menu"
-              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100"
+              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 active:scale-95 transition-transform"
             >
               {showSearch ? <X className="w-5 h-5" /> : <Search className="w-5 h-5" />}
             </button>
@@ -178,7 +180,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               role="switch"
               aria-checked={vegOnly}
               onClick={() => setVegOnly((v) => !v)}
-              className="min-h-[44px] px-2.5 rounded-xl border border-neutral-200 bg-white flex items-center gap-2 shrink-0"
+              className="min-h-[44px] px-2.5 rounded-xl border border-neutral-200 bg-white flex items-center gap-2 shrink-0 active:scale-95 transition-transform"
             >
               <span className="text-xs font-bold text-[#1C1C1C] whitespace-nowrap">
                 Veg Only
@@ -259,7 +261,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           <button
             type="button"
             onClick={() => setVegOnly((prev) => !prev)}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-[transform,colors] active:scale-95 flex items-center gap-1.5 ${
               vegOnly
                 ? 'bg-[#24963F] text-white border-[#24963F] shadow-sm'
                 : 'bg-white text-[#1C1C1C] border-neutral-200 hover:bg-neutral-50'
@@ -276,7 +278,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           <button
             type="button"
             onClick={() => setRatings4Plus((prev) => !prev)}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1 ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-[transform,colors] active:scale-95 flex items-center gap-1 ${
               ratings4Plus
                 ? 'bg-[#1C1C1C] text-white border-[#1C1C1C] shadow-sm'
                 : 'bg-white text-[#1C1C1C] border-neutral-200 hover:bg-neutral-50'
@@ -288,7 +290,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           <button
             type="button"
             onClick={() => setLowerPricesOnly((prev) => !prev)}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-[transform,colors] active:scale-95 flex items-center gap-1.5 ${
               lowerPricesOnly
                 ? 'bg-[#D81B60] text-white border-[#D81B60] shadow-sm'
                 : 'bg-[#FDF2F8] text-[#D81B60] border-[#D81B60]/25 hover:bg-[#FCE7F3]'
@@ -302,7 +304,30 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
 
       {/* Menu Sections */}
       <div className="space-y-3 mt-1">
-        {sections.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <div className="bg-white px-4 py-4 shadow-xs space-y-4" aria-label="Loading menu">
+            <div className="h-5 w-36 rounded bg-neutral-200 animate-pulse" />
+            <div className="divide-y divide-neutral-100">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4 animate-pulse"
+                >
+                  <div className="flex-1 space-y-2.5">
+                    <div className="w-4 h-4 rounded bg-neutral-200" />
+                    <div className="h-4 w-44 rounded bg-neutral-200" />
+                    <div className="h-4 w-20 rounded bg-neutral-200" />
+                    <div className="h-3 w-full rounded bg-neutral-100" />
+                  </div>
+                  <div className="shrink-0 flex flex-col items-center">
+                    <div className="w-[100px] h-[100px] rounded-2xl bg-neutral-200" />
+                    <div className="-mt-4 w-[84px] h-9 rounded-xl bg-neutral-100 border border-neutral-200" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : sections.length === 0 ? (
           <div className="mx-4 mt-3 rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
             <p className="font-display font-bold text-[#1C1C1C]">No dishes match your filter</p>
             <p className="text-xs text-neutral-500">
@@ -398,6 +423,8 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                         <img
                           src={item.image_url}
                           alt={item.name}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className={`w-[100px] h-[100px] rounded-2xl object-cover shadow-xs ${
                             !canOrder ? 'grayscale opacity-70' : ''

@@ -16,7 +16,8 @@ import { HomePWAInstallBanner, PWAInstallButton } from './VegBadge';
 
 interface HomeFeedProps {
   restaurants: Restaurant[];
-  menuItems: MenuItem[];
+  menuItems?: MenuItem[];
+  loading?: boolean;
   location: LocationData | null;
   detectingLocation: boolean;
   isCartBarVisible?: boolean;
@@ -29,7 +30,8 @@ type FilterKey = 'pure_veg' | 'open_now' | 'rating_4' | 'under_30';
 
 export const HomeFeed: React.FC<HomeFeedProps> = ({
   restaurants,
-  menuItems,
+  menuItems = [],
+  loading = false,
   location,
   detectingLocation,
   isCartBarVisible = false,
@@ -150,7 +152,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="w-full min-h-[44px] rounded-2xl bg-[#F4F5F7] border border-neutral-200/80 px-3.5 flex items-center gap-2.5 text-left active:bg-neutral-200/60 transition-colors"
+          className="w-full min-h-[44px] rounded-2xl bg-[#F4F5F7] border border-neutral-200/80 px-3.5 flex items-center gap-2.5 text-left active:bg-neutral-200/60 active:scale-95 transition-transform"
         >
           <Search className="w-4 h-4 text-[#E23744] shrink-0" />
           <span className="text-sm text-neutral-500 truncate">
@@ -202,7 +204,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 onClick={() =>
                   setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
                 }
-                className="flex flex-col items-center gap-1.5 group w-full min-w-0"
+                className="flex flex-col items-center gap-1.5 group w-full min-w-0 active:scale-95 transition-transform"
               >
                 <div
                   className={`w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-full overflow-hidden p-0.5 transition-all ${
@@ -214,6 +216,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   <img
                     src={cat.image}
                     alt={cat.label}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full rounded-full object-cover"
                   />
@@ -234,7 +238,30 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       </section>
 
       {/* BathindaBite vs Other Apps: 30-40% Lower Prices Carousel */}
-      {comparisonCards.length > 0 && (
+      {loading && restaurants.length === 0 ? (
+        <section className="pt-6 pb-2" aria-label="Loading featured deals">
+          <div className="px-4 mb-3 space-y-1.5 animate-pulse">
+            <div className="h-3 w-40 rounded bg-neutral-200" />
+            <div className="h-5 w-48 rounded bg-neutral-200" />
+          </div>
+          <div className="flex gap-3.5 overflow-hidden px-4">
+            {[0, 1].map((idx) => (
+              <div
+                key={idx}
+                className="shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden animate-pulse"
+              >
+                <div className="h-32 w-full bg-neutral-200" />
+                <div className="p-3 space-y-2">
+                  <div className="h-4 w-3/4 rounded bg-neutral-200" />
+                  <div className="h-3 w-1/2 rounded bg-neutral-200" />
+                  <div className="h-7 w-full rounded-xl bg-neutral-100 mt-2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        comparisonCards.length > 0 && (
         <section className="pt-6 pb-2">
           <div className="px-4 mb-3">
             <p className="text-[11px] font-extrabold tracking-wider text-[#1C1C1C] uppercase flex items-center gap-1">
@@ -252,13 +279,15 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 key={`cmp-${restaurant.id}`}
                 type="button"
                 onClick={() => onSelectRestaurant(restaurant)}
-                className="snap-start shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden text-left flex flex-col justify-between active:scale-[0.98] transition-transform"
+                className="snap-start shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden text-left flex flex-col justify-between active:scale-95 transition-transform"
               >
                 <div>
                   <div className="relative h-32 w-full bg-neutral-200 overflow-hidden">
                     <img
                       src={signatureDish?.image_url || restaurant.image_url}
                       alt={signatureDish?.name || restaurant.name}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -304,6 +333,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             ))}
           </div>
         </section>
+        )
       )}
 
       {/* Sticky Filter Chips */}
@@ -323,7 +353,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 key={chip.key}
                 type="button"
                 onClick={() => toggleFilter(chip.key)}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-[transform,colors] active:scale-95 ${
                   active
                     ? 'bg-[#E23744] text-white border-[#E23744] shadow-sm'
                     : 'bg-white text-[#1C1C1C] border-neutral-200 hover:bg-neutral-50'
@@ -349,7 +379,28 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           </span>
         </div>
 
-        {filteredRestaurants.length === 0 ? (
+        {loading && restaurants.length === 0 ? (
+          <div className="space-y-4" aria-label="Loading restaurants">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="w-full rounded-2xl bg-white shadow-sm overflow-hidden animate-pulse"
+              >
+                <div className="aspect-video w-full bg-neutral-200" />
+                <div className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="h-4 w-44 rounded bg-neutral-200" />
+                    <div className="h-5 w-11 rounded-lg bg-neutral-200" />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="h-3 w-48 rounded bg-neutral-100" />
+                    <div className="h-3 w-20 rounded bg-neutral-100" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : filteredRestaurants.length === 0 ? (
           <div className="rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
             <Sparkles className="w-8 h-8 text-neutral-400 mx-auto" />
             <p className="font-display font-bold text-[#1C1C1C]">
@@ -381,13 +432,15 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 key={rest.id}
                 type="button"
                 onClick={() => onSelectRestaurant(rest)}
-                className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-[0.99] transition-transform block"
+                className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
               >
                 {/* 16:9 Cover Image */}
                 <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
                   <img
                     src={rest.image_url}
                     alt={rest.name}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className={`w-full h-full object-cover ${
                       !rest.is_open ? 'grayscale opacity-75' : ''

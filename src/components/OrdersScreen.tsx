@@ -68,6 +68,15 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const latestOrder = orders[0] || confirmedOrder || null;
+  const hasActiveOrder = Boolean(
+    pendingBufferOrder ||
+      (latestOrder &&
+        !['delivered', 'completed', 'cancelled'].includes(
+          String(latestOrder.status || '').trim().toLowerCase()
+        ))
+  );
+
   const loadOrders = async () => {
     const list = await fetchOrdersByPhone(customerPhone);
     setOrders(list);
@@ -76,11 +85,16 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   useEffect(() => {
     void loadOrders();
+  }, [customerPhone, pendingBufferOrder, confirmedOrder?.id]);
+
+  // Keep Supabase Realtime off until an active order is open on the Order Tracking screen
+  useEffect(() => {
+    if (!hasActiveOrder) return;
     const unsubscribe = subscribeToCustomerOrders(customerPhone, () => {
       void loadOrders();
     });
     return unsubscribe;
-  }, [customerPhone]);
+  }, [customerPhone, hasActiveOrder]);
 
   // Smooth local progression when running without external Supabase credentials
   useEffect(() => {
@@ -105,8 +119,6 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
     return () => window.clearTimeout(timer);
   }, [orders]);
-
-  const latestOrder = orders[0] || confirmedOrder || null;
 
   const formatTime = (iso: string) => {
     try {

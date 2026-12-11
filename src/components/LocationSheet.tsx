@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { Check, MapPin, X } from 'lucide-react';
 import { BATHINDA_LOCALITIES } from '../data/bathindaData';
 import {
@@ -8,7 +8,13 @@ import {
 } from '../lib/location';
 import { upsertCustomerProfile } from '../lib/supabase';
 import { CustomerSession, LocationData } from '../types';
-import { DoorstepPinResult, LeafletDoorstepPicker } from './LeafletDoorstepPicker';
+import type { DoorstepPinResult } from './LeafletDoorstepPicker';
+
+const LazyLeafletDoorstepPicker = React.lazy(() =>
+  import('./LeafletDoorstepPicker').then((m) => ({
+    default: m.LeafletDoorstepPicker,
+  }))
+);
 
 interface LocationSheetProps {
   isOpen: boolean;
@@ -168,20 +174,28 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
         </div>
 
         <div className="p-4 overflow-y-auto space-y-4">
-          {/* Interactive Satellite + Street Labels Leaflet Doorstep Picker */}
-          <LeafletDoorstepPicker
-            initialLat={currentLocation?.latitude ?? session.customer_lat}
-            initialLng={currentLocation?.longitude ?? session.customer_lng}
-            isOpen={isOpen}
-            autoDetectOnMount={!currentLocation?.latitude && !session.customer_lat}
-            heightClassName="h-60"
-            externalCenter={externalCenter}
-            onCoordsChange={(lat, lng) => {
-              setPinLat(lat);
-              setPinLng(lng);
-            }}
-            onPinResolved={handlePinResolved}
-          />
+          {/* Interactive Satellite + Street Labels Leaflet Doorstep Picker (Lazy-Loaded) */}
+          <Suspense
+            fallback={
+              <div className="h-60 w-full rounded-2xl bg-neutral-200/80 animate-pulse flex items-center justify-center text-xs font-semibold text-neutral-500">
+                Loading Satellite Map...
+              </div>
+            }
+          >
+            <LazyLeafletDoorstepPicker
+              initialLat={currentLocation?.latitude ?? session.customer_lat}
+              initialLng={currentLocation?.longitude ?? session.customer_lng}
+              isOpen={isOpen}
+              autoDetectOnMount={!currentLocation?.latitude && !session.customer_lat}
+              heightClassName="h-60"
+              externalCenter={externalCenter}
+              onCoordsChange={(lat, lng) => {
+                setPinLat(lat);
+                setPinLng(lng);
+              }}
+              onPinResolved={handlePinResolved}
+            />
+          </Suspense>
 
           {/* Address Input & Confirm Save */}
           <div className="space-y-2.5 rounded-2xl bg-[#F4F5F7] p-3.5">

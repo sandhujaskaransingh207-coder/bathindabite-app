@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
@@ -29,6 +29,7 @@ import {
   estimateRoadDistanceKmFallback,
   saveLocation,
 } from '../lib/location';
+import { triggerHaptic } from '../lib/haptics';
 import { launchRazorpayCheckout } from '../lib/razorpay';
 import {
   createOrder,
@@ -45,8 +46,14 @@ import {
   PendingBufferOrder,
   Restaurant,
 } from '../types';
-import { DoorstepPinResult, LeafletDoorstepPicker } from './LeafletDoorstepPicker';
+import type { DoorstepPinResult } from './LeafletDoorstepPicker';
 import { VegBadge } from './VegBadge';
+
+const LazyLeafletDoorstepPicker = React.lazy(() =>
+  import('./LeafletDoorstepPicker').then((m) => ({
+    default: m.LeafletDoorstepPicker,
+  }))
+);
 
 interface CartCheckoutSheetProps {
   isOpen: boolean;
@@ -275,6 +282,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     setGroceryQuantities((prev) => {
       const currentTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
       if (currentTotal >= MAX_GROCERY_ITEMS) return prev;
+      triggerHaptic(20);
       return {
         ...prev,
         [itemId]: (prev[itemId] || 0) + 1,
@@ -349,6 +357,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   };
 
   const submitOrder = async (method: PaymentMethod) => {
+    triggerHaptic(20);
     setErrorInfo(null);
     const cleanName = customerName.trim();
     const trimmedLandmark = houseLandmark.trim();
@@ -987,21 +996,29 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               Delivery Location &amp; Details
             </h3>
 
-            {/* Interactive Satellite + Street Labels Leaflet Pin Picker */}
-            <LeafletDoorstepPicker
-              initialLat={location?.latitude ?? session.customer_lat}
-              initialLng={location?.longitude ?? session.customer_lng}
-              isOpen={isOpen}
-              autoDetectOnMount={
-                !session.saved_address && !location?.latitude && !session.customer_lat
+            {/* Interactive Satellite + Street Labels Leaflet Pin Picker (Lazy-Loaded) */}
+            <Suspense
+              fallback={
+                <div className="h-52 w-full rounded-2xl bg-neutral-200/80 animate-pulse flex items-center justify-center text-xs font-semibold text-neutral-500">
+                  Loading Satellite Map...
+                </div>
               }
-              heightClassName="h-52"
-              onCoordsChange={(lat, lng) => {
-                setPinLat(lat);
-                setPinLng(lng);
-              }}
-              onPinResolved={handlePinResolved}
-            />
+            >
+              <LazyLeafletDoorstepPicker
+                initialLat={location?.latitude ?? session.customer_lat}
+                initialLng={location?.longitude ?? session.customer_lng}
+                isOpen={isOpen}
+                autoDetectOnMount={
+                  !session.saved_address && !location?.latitude && !session.customer_lat
+                }
+                heightClassName="h-52"
+                onCoordsChange={(lat, lng) => {
+                  setPinLat(lat);
+                  setPinLng(lng);
+                }}
+                onPinResolved={handlePinResolved}
+              />
+            </Suspense>
 
             <div className="grid grid-cols-1 gap-3 pt-1">
               <div>

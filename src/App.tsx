@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Home, ReceiptText, Search, User } from 'lucide-react';
-import { CartCheckoutSheet } from './components/CartCheckoutSheet';
 import { HomeFeed } from './components/HomeFeed';
-import { LocationSheet } from './components/LocationSheet';
 import { LoginScreen } from './components/LoginScreen';
 import { OrdersScreen } from './components/OrdersScreen';
 import { ProfileScreen } from './components/ProfileScreen';
@@ -10,21 +8,22 @@ import { ReplaceCartSheet } from './components/ReplaceCartSheet';
 import { RestaurantMenu } from './components/RestaurantMenu';
 import { SearchScreen } from './components/SearchScreen';
 import { OfflineIndicator } from './components/VegBadge';
-import { SAMPLE_MENU_ITEMS, SAMPLE_RESTAURANTS } from './data/bathindaData';
 import {
   detectBathindaLocation,
   loadSavedLocation,
   saveLocation,
 } from './lib/location';
+import { triggerHaptic } from './lib/haptics';
 import {
   createOrder,
   fetchAllMenuItems,
   fetchCustomerProfile,
+  fetchMenuItemsByRestaurant,
   fetchOrdersByPhone,
   fetchRestaurants,
+  getCachedRestaurants,
   getSavedSession,
   saveSessionLocally,
-  subscribeToCustomerOrders,
   SupabaseOrderError,
 } from './lib/supabase';
 import {
@@ -37,6 +36,18 @@ import {
   PendingBufferOrder,
   Restaurant,
 } from './types';
+
+const LocationSheet = lazy(() =>
+  import('./components/LocationSheet').then((m) => ({
+    default: m.LocationSheet,
+  }))
+);
+
+const CartCheckoutSheet = lazy(() =>
+  import('./components/CartCheckoutSheet').then((m) => ({
+    default: m.CartCheckoutSheet,
+  }))
+);
 
 const PENDING_BUFFER_KEY = 'bathindabite_pending_buffer_order_v1';
 
@@ -68,19 +79,28 @@ function savePendingBuffer(order: PendingBufferOrder | null) {
 export default function App() {
   const [session, setSession] = useState<CustomerSession | null>(() => getSavedSession());
   const [activeTab, setActiveTab] = useState<AppTab>('home');
-  const [restaurants, setRestaurants] = useState<Restaurant[]>(SAMPLE_RESTAURANTS);
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(SAMPLE_MENU_ITEMS);
+  const [restaurants, setRestaurants] = useState<Restaurant[]>(() => getCachedRestaurants());
+  const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(
+    () => getCachedRestaurants().length === 0
+  );
+  const [menuCache, setMenuCache] = useState<Record<string, MenuItem[]>>({});
+  const [loadingMenuForId, setLoadingMenuForId] = useState<string | null>(null);
+  const [searchMenuItems, setSearchMenuItems] = useState<MenuItem[]>([]);
+  const [loadingSearchMenu, setLoadingSearchMenu] = useState(false);
+  const searchMenuLoadedRef = useRef(false);
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
 
   const [location, setLocation] = useState<LocationData | null>(() => loadSavedLocation());
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [showLocationSheet, setShowLocationSheet] = useState(false);
+  const [hasOpenedLocationSheet, setHasOpenedLocationSheet] = useState(false);
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(null);
   const [pendingReplaceItem, setPendingReplaceItem] = useState<MenuItem | null>(null);
   const [showCartSheet, setShowCartSheet] = useState(false);
+  const [hasOpenedCartSheet, setHasOpenedCartSheet] = useState(false);
   const [activeOrderCount, setActiveOrderCount] = useState(0);
 
   const [pendingBufferOrder, setPendingBufferOrder] = useState<PendingBufferOrder | null>(() =>
@@ -117,11 +137,54 @@ export default function App() {
     }
   }, []);
 
-  // Load restaurants & menu items
+  // Homepage: render cached restaurants instantly, then quietly refresh from Supabase in background (never preload menu_items)
   useEffect(() => {
-    void fetchRestaurants().then(setRestaurants);
-    void fetchAllMenuItems().then(setMenuItems);
+    let cancelled = false;
+    void fetchRestaurants().then((data) => {
+      if (!cancelled) {
+        setRestaurants(data);
+        setLoadingRestaurants(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Load menu items on-demand only AFTER a user taps on a specific restaurant card
+  const handleSelectRestaurant = useCallback(
+    (rest: Restaurant) => {
+      setSelectedRestaurant(rest);
+      setShowCartBar(true);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+
+      if (menuCache[rest.id]) {
+        return;
+      }
+
+      setLoadingMenuForId(rest.id);
+      void fetchMenuItemsByRestaurant(rest.id, rest.restaurant_id).then((items) => {
+        setMenuCache((prev) => ({
+          ...prev,
+          [rest.id]: items,
+          ...(rest.restaurant_id ? { [rest.restaurant_id]: items } : {}),
+        }));
+        setLoadingMenuForId((current) => (current === rest.id ? null : current));
+      });
+    },
+    [menuCache]
+  );
+
+  // Lazy-fetch searchable dish catalog only when user opens the Search tab
+  useEffect(() => {
+    if (activeTab !== 'search' || searchMenuLoadedRef.current) return;
+    searchMenuLoadedRef.current = true;
+    setLoadingSearchMenu(true);
+    void fetchAllMenuItems().then((items) => {
+      setSearchMenuItems(items);
+      setLoadingSearchMenu(false);
+    });
+  }, [activeTab]);
 
   // Restore saved customer profile and only auto-detect GPS if no location is saved yet
   useEffect(() => {
@@ -204,7 +267,7 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [pendingBufferOrder, dispatchError, dispatchPendingOrderToSupabase]);
 
-  // Track active order count for bottom nav badge
+  // Track active order count for bottom nav badge without opening Realtime channels outside Order Tracking
   useEffect(() => {
     if (!session) return;
     const syncOrderCount = async () => {
@@ -221,11 +284,14 @@ export default function App() {
       setActiveOrderCount(isLatestActive ? 1 : 0);
     };
     void syncOrderCount();
-    const unsub = subscribeToCustomerOrders(session.phone, () => {
+    const handleOrdersUpdated = () => {
       void syncOrderCount();
-    });
-    return unsub;
-  }, [session?.phone, pendingBufferOrder]);
+    };
+    window.addEventListener('bathindabite-orders-updated', handleOrdersUpdated);
+    return () => {
+      window.removeEventListener('bathindabite-orders-updated', handleOrdersUpdated);
+    };
+  }, [session?.phone, pendingBufferOrder, activeTab]);
 
   const restaurantMap = useMemo(() => {
     const map = new Map<string, Restaurant>();
@@ -286,6 +352,7 @@ export default function App() {
       return;
     }
 
+    triggerHaptic(20);
     setShowCartBar(true);
     setCartRestaurantId(itemCanonicalId);
     setCart((prev) => {
@@ -314,6 +381,7 @@ export default function App() {
 
   const handleConfirmReplaceCart = () => {
     if (!pendingReplaceItem) return;
+    triggerHaptic(20);
     setShowCartBar(true);
     setCart([{ item: pendingReplaceItem, quantity: 1 }]);
     setCartRestaurantId(pendingReplaceItem.restaurant_id);
@@ -342,12 +410,24 @@ export default function App() {
 
   const selectedRestaurantItems = useMemo(() => {
     if (!selectedRestaurant) return [];
-    return menuItems.filter(
-      (m) =>
-        m.restaurant_id === selectedRestaurant.id ||
-        Boolean(selectedRestaurant.restaurant_id && m.restaurant_id === selectedRestaurant.restaurant_id)
+    return (
+      menuCache[selectedRestaurant.id] ||
+      (selectedRestaurant.restaurant_id
+        ? menuCache[selectedRestaurant.restaurant_id]
+        : undefined) ||
+      []
     );
-  }, [selectedRestaurant, menuItems]);
+  }, [selectedRestaurant, menuCache]);
+
+  const openLocationSheet = useCallback(() => {
+    setHasOpenedLocationSheet(true);
+    setShowLocationSheet(true);
+  }, []);
+
+  const openCartSheet = useCallback(() => {
+    setHasOpenedCartSheet(true);
+    setShowCartSheet(true);
+  }, []);
 
   return (
     <div className="min-h-screen w-full bg-[#E8EAEE]">
@@ -369,6 +449,7 @@ export default function App() {
               <RestaurantMenu
                 restaurant={selectedRestaurant}
                 items={selectedRestaurantItems}
+                loading={loadingMenuForId === selectedRestaurant.id}
                 cart={cart}
                 hasCartItems={cartItemCount > 0}
                 isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
@@ -382,20 +463,21 @@ export default function App() {
             ) : activeTab === 'home' ? (
               <HomeFeed
                 restaurants={restaurants}
-                menuItems={menuItems}
+                loading={loadingRestaurants}
                 location={location}
                 detectingLocation={detectingLocation}
                 isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
-                onOpenLocationSheet={() => setShowLocationSheet(true)}
+                onOpenLocationSheet={openLocationSheet}
                 onOpenSearch={() => setActiveTab('search')}
-                onSelectRestaurant={(rest) => setSelectedRestaurant(rest)}
+                onSelectRestaurant={handleSelectRestaurant}
               />
             ) : activeTab === 'search' ? (
               <SearchScreen
                 restaurants={restaurants}
-                menuItems={menuItems}
+                menuItems={searchMenuItems}
+                loading={loadingSearchMenu}
                 cart={cart}
-                onSelectRestaurant={(rest) => setSelectedRestaurant(rest)}
+                onSelectRestaurant={handleSelectRestaurant}
                 onAddItem={handleAddItem}
                 onDecrementItem={handleDecrementItem}
               />
@@ -433,7 +515,7 @@ export default function App() {
                 session={session}
                 location={location}
                 onUpdateSession={setSession}
-                onOpenLocationSheet={() => setShowLocationSheet(true)}
+                onOpenLocationSheet={openLocationSheet}
                 onLogout={handleLogout}
               />
             )}
@@ -449,8 +531,8 @@ export default function App() {
               >
                 <button
                   type="button"
-                  onClick={() => setShowCartSheet(true)}
-                  className="w-full min-h-[52px] rounded-xl bg-[#E23744] text-white px-4 py-3 shadow-lg shadow-[#E23744]/30 flex items-center justify-between active:scale-[0.99] transition-transform"
+                  onClick={openCartSheet}
+                  className="w-full min-h-[52px] rounded-xl bg-[#E23744] text-white px-4 py-3 shadow-lg shadow-[#E23744]/30 flex items-center justify-between active:scale-95 transition-transform"
                 >
                   <div className="flex items-center gap-2 text-sm font-extrabold tabular-nums">
                     <span>
@@ -488,12 +570,13 @@ export default function App() {
                       key={tab.id}
                       type="button"
                       onClick={() => {
+                        triggerHaptic(15);
                         setSelectedRestaurant(null);
                         setActiveTab(tab.id);
                         setShowCartBar(true);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                       }}
-                      className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-colors ${
+                      className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-[transform,color] active:scale-95 ${
                         active ? 'text-[#E23744]' : 'text-neutral-500 hover:text-[#1C1C1C]'
                       }`}
                     >
@@ -518,18 +601,22 @@ export default function App() {
               </div>
             </nav>
 
-            {/* Modals & Bottom Sheets */}
-            <LocationSheet
-              isOpen={showLocationSheet}
-              onClose={() => setShowLocationSheet(false)}
-              currentLocation={location}
-              session={session}
-              onSaveLocation={(loc) => {
-                setGpsError(null);
-                setLocation(loc);
-              }}
-              onSessionUpdated={setSession}
-            />
+            {/* Modals & Bottom Sheets (Lazy-Loaded only when opened) */}
+            {(showLocationSheet || hasOpenedLocationSheet) && (
+              <Suspense fallback={null}>
+                <LocationSheet
+                  isOpen={showLocationSheet}
+                  onClose={() => setShowLocationSheet(false)}
+                  currentLocation={location}
+                  session={session}
+                  onSaveLocation={(loc) => {
+                    setGpsError(null);
+                    setLocation(loc);
+                  }}
+                  onSessionUpdated={setSession}
+                />
+              </Suspense>
+            )}
 
             <ReplaceCartSheet
               isOpen={Boolean(pendingReplaceItem)}
@@ -543,51 +630,55 @@ export default function App() {
               onConfirmReplace={handleConfirmReplaceCart}
             />
 
-            <CartCheckoutSheet
-              isOpen={showCartSheet}
-              onClose={() => setShowCartSheet(false)}
-              cart={cart}
-              restaurant={cartRestaurant}
-              session={session}
-              location={location}
-              onLocationUpdated={(loc) => setLocation(loc)}
-              onIncrementItem={(itemId) => {
-                const found = cart.find((c) => c.item.id === itemId);
-                if (found) handleAddItem(found.item);
-              }}
-              onDecrementItem={handleDecrementItem}
-              onClearCart={handleClearCart}
-              onStagePendingOrder={(pending, updatedSession) => {
-                setSession(updatedSession);
-                setCancelledBufferOrder(null);
-                setConfirmedOnlineOrder(null);
-                setDispatchError(null);
-                dispatchLockRef.current = false;
-                savePendingBuffer(pending);
-                setPendingBufferOrder(pending);
-                setBufferSecondsLeft(30);
-                setCart([]);
-                setCartRestaurantId(null);
-                setShowCartSheet(false);
-                setSelectedRestaurant(null);
-                setActiveTab('orders');
-              }}
-              onOnlineOrderConfirmed={(confirmedOrder, updatedSession) => {
-                setSession(updatedSession);
-                setCancelledBufferOrder(null);
-                setConfirmedOnlineOrder(confirmedOrder);
-                setDispatchError(null);
-                dispatchLockRef.current = false;
-                savePendingBuffer(null);
-                setPendingBufferOrder(null);
-                setBufferSecondsLeft(0);
-                setCart([]);
-                setCartRestaurantId(null);
-                setShowCartSheet(false);
-                setSelectedRestaurant(null);
-                setActiveTab('orders');
-              }}
-            />
+            {(showCartSheet || hasOpenedCartSheet) && (
+              <Suspense fallback={null}>
+                <CartCheckoutSheet
+                  isOpen={showCartSheet}
+                  onClose={() => setShowCartSheet(false)}
+                  cart={cart}
+                  restaurant={cartRestaurant}
+                  session={session}
+                  location={location}
+                  onLocationUpdated={(loc) => setLocation(loc)}
+                  onIncrementItem={(itemId) => {
+                    const found = cart.find((c) => c.item.id === itemId);
+                    if (found) handleAddItem(found.item);
+                  }}
+                  onDecrementItem={handleDecrementItem}
+                  onClearCart={handleClearCart}
+                  onStagePendingOrder={(pending, updatedSession) => {
+                    setSession(updatedSession);
+                    setCancelledBufferOrder(null);
+                    setConfirmedOnlineOrder(null);
+                    setDispatchError(null);
+                    dispatchLockRef.current = false;
+                    savePendingBuffer(pending);
+                    setPendingBufferOrder(pending);
+                    setBufferSecondsLeft(30);
+                    setCart([]);
+                    setCartRestaurantId(null);
+                    setShowCartSheet(false);
+                    setSelectedRestaurant(null);
+                    setActiveTab('orders');
+                  }}
+                  onOnlineOrderConfirmed={(confirmedOrder, updatedSession) => {
+                    setSession(updatedSession);
+                    setCancelledBufferOrder(null);
+                    setConfirmedOnlineOrder(confirmedOrder);
+                    setDispatchError(null);
+                    dispatchLockRef.current = false;
+                    savePendingBuffer(null);
+                    setPendingBufferOrder(null);
+                    setBufferSecondsLeft(0);
+                    setCart([]);
+                    setCartRestaurantId(null);
+                    setShowCartSheet(false);
+                    setSelectedRestaurant(null);
+                    setActiveTab('orders');
+                  }}
+                />
+              </Suspense>
+            )}
           </>
         )}
       </div>
