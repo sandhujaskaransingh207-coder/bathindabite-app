@@ -871,7 +871,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
       <header className="sticky top-0 z-30 bg-white border-b border-neutral-200/70 px-4 py-3.5">
         <h1 className="font-display text-lg font-extrabold text-[#1C1C1C]">Your Order</h1>
         <p className="text-xs text-neutral-500">
-          Live kitchen &amp; rider updates for +91 {customerPhone}
+          Live kitchen &amp; rider updates for +91 {customerPhone.slice(-10)}
         </p>
       </header>
 

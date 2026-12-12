@@ -81,7 +81,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </h1>
             <p className="text-xs font-semibold text-neutral-500 flex items-center gap-1.5 tabular-nums">
               <Phone className="w-3.5 h-3.5 text-[#24963F]" />
-              +91 {session.phone}
+              +91 {session.phone.slice(-10)}
             </p>
           </div>
         </div>

@@ -135,6 +135,7 @@ export interface Order {
 }
 
 export interface CustomerSession {
+  id?: string;
   phone: string;
   name: string;
   saved_address: string;

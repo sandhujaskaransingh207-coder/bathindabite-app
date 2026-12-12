@@ -56,7 +56,9 @@ function loadPendingBuffer(phone?: string): PendingBufferOrder | null {
     const raw = localStorage.getItem(PENDING_BUFFER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingBufferOrder;
-    if (parsed?.payload?.customer_phone !== phone) return null;
+    const bufPhone = String(parsed?.payload?.customer_phone || '').replace(/\D/g, '').slice(-10);
+    const curPhone = String(phone).replace(/\D/g, '').slice(-10);
+    if (!bufPhone || bufPhone !== curPhone) return null;
     return parsed;
   } catch {
     return null;
@@ -445,6 +447,7 @@ export default function App() {
         {!session ? (
           <LoginScreen
             onVerified={(verifiedSession) => {
+              saveSessionLocally(verifiedSession);
               setSession(verifiedSession);
               setActiveTab('home');
             }}

@@ -1205,7 +1205,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   Verified Mobile Number
                 </label>
                 <div className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-neutral-100 px-3 flex items-center justify-between text-sm font-bold text-neutral-600 tabular-nums">
-                  <span>+91 {session.phone}</span>
+                  <span>+91 {session.phone.slice(-10)}</span>
                   <Lock className="w-3.5 h-3.5 text-[#24963F]" />
                 </div>
               </div>

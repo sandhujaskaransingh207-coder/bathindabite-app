@@ -79,15 +79,26 @@ function writeLocalOrders(orders: Order[]) {
   }
 }
 
+export function formatIndianPhone(rawPhone: string): {
+  formattedPhone: string;
+  phone10: string;
+} {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const formattedPhone = phone10.length === 10 ? `91${phone10}` : digits;
+  return { formattedPhone, phone10 };
+}
+
 export function getSavedSession(): CustomerSession | null {
   try {
     const raw = localStorage.getItem(LOCAL_CUSTOMER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CustomerSession>;
-    const cleanPhone = String(parsed?.phone || '').replace(/\D/g, '');
-    if (cleanPhone.length !== 10 || parsed?.is_logged_in === false) return null;
+    const { formattedPhone, phone10 } = formatIndianPhone(String(parsed?.phone || ''));
+    if (phone10.length !== 10 || parsed?.is_logged_in === false) return null;
     return {
-      phone: cleanPhone,
+      id: parsed.id ? String(parsed.id) : undefined,
+      phone: formattedPhone,
       name: parsed.name?.trim() || 'Bathinda Foodie',
       saved_address: parsed.saved_address || '',
       house_landmark: parsed.house_landmark || '',
@@ -128,6 +139,7 @@ export function saveSessionLocally(session: CustomerSession | null) {
 }
 
 export async function upsertCustomerProfile(customer: {
+  id?: string;
   phone: string;
   name: string;
   saved_address: string;
@@ -136,8 +148,10 @@ export async function upsertCustomerProfile(customer: {
   customer_lat?: number | null;
   customer_lng?: number | null;
 }): Promise<void> {
+  const { formattedPhone, phone10 } = formatIndianPhone(customer.phone);
   const existing = getSavedSession();
-  const isSameUser = existing?.phone === customer.phone;
+  const isSameUser =
+    existing != null && formatIndianPhone(existing.phone).phone10 === phone10;
 
   const resolvedName =
     customer.name && customer.name !== 'Bathinda Foodie'
@@ -178,7 +192,8 @@ export async function upsertCustomerProfile(customer: {
         : null;
 
   saveSessionLocally({
-    phone: customer.phone,
+    id: customer.id || (isSameUser ? existing?.id : undefined),
+    phone: formattedPhone,
     name: resolvedName,
     saved_address: resolvedAddress,
     house_landmark: resolvedLandmark,
@@ -193,32 +208,44 @@ export async function upsertCustomerProfile(customer: {
 
   if (!supabase) return;
   try {
-    const { error } = await supabase.from('customers').upsert(
-      {
-        phone: customer.phone,
-        name: resolvedName,
-        saved_address: resolvedAddress,
-        locality: resolvedLocality,
-        customer_lat: resolvedLat,
-        customer_lng: resolvedLng,
-      },
-      { onConflict: 'phone' }
-    );
-
-    if (error) {
-      // Fallback if customer_lat/customer_lng columns haven't been added yet
-      await supabase.from('customers').upsert(
+    const { error } = await supabase
+      .from('customers')
+      .upsert(
         {
-          phone: customer.phone,
+          phone: formattedPhone,
           name: resolvedName,
           saved_address: resolvedAddress,
           locality: resolvedLocality,
+          customer_lat: resolvedLat,
+          customer_lng: resolvedLng,
         },
         { onConflict: 'phone' }
-      );
+      )
+      .select()
+      .single();
+
+    if (error) {
+      console.error('Supabase customers profile upsert error:', error);
+      // Fallback if customer_lat/customer_lng columns haven't been added yet
+      const retry = await supabase
+        .from('customers')
+        .upsert(
+          {
+            phone: formattedPhone,
+            name: resolvedName,
+            saved_address: resolvedAddress,
+            locality: resolvedLocality,
+          },
+          { onConflict: 'phone' }
+        )
+        .select()
+        .single();
+      if (retry.error) {
+        console.error('Supabase customers profile fallback upsert error:', retry.error);
+      }
     }
-  } catch {
-    // fallback already saved locally
+  } catch (err) {
+    console.error('Supabase customers profile unexpected error:', err);
   }
 }
 
@@ -226,41 +253,82 @@ export async function ensureCustomerRecord(
   rawPhone: string,
   msg91Token?: string
 ): Promise<CustomerSession> {
-  const digits = String(rawPhone || '').replace(/\D/g, '');
-  const cleanPhone = digits.length >= 10 ? digits.slice(-10) : digits;
-
+  const { formattedPhone, phone10 } = formatIndianPhone(rawPhone);
   const existingLocal = getSavedSession();
-  const matchingLocal = existingLocal?.phone === cleanPhone ? existingLocal : null;
+  const matchingLocal =
+    existingLocal && formatIndianPhone(existingLocal.phone).phone10 === phone10
+      ? existingLocal
+      : null;
   const nowIso = new Date().toISOString();
 
-  if (supabase) {
+  if (supabase && phone10.length === 10) {
     try {
-      const { data: existingRow, error: selectError } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('phone', cleanPhone)
-        .maybeSingle();
+      let customerRow: Record<string, unknown> | null = null;
 
-      if (!selectError && existingRow) {
+      const { data, error } = await supabase
+        .from('customers')
+        .upsert({ phone: formattedPhone }, { onConflict: 'phone' })
+        .select()
+        .single();
+
+      if (error) {
+        console.error('Supabase customers upsert error:', error);
+
+        // Fallback lookup/insert if customers.phone has no UNIQUE constraint (42P10)
+        if (error.code === '42P10') {
+          const { data: existingRow, error: selectErr } = await supabase
+            .from('customers')
+            .select()
+            .eq('phone', formattedPhone)
+            .maybeSingle();
+
+          if (selectErr) {
+            console.error('Supabase customers fallback select error:', selectErr);
+          } else if (existingRow) {
+            customerRow = existingRow as Record<string, unknown>;
+          } else {
+            const { data: insertedRow, error: insertErr } = await supabase
+              .from('customers')
+              .insert({ phone: formattedPhone })
+              .select()
+              .single();
+
+            if (insertErr) {
+              console.error('Supabase customers fallback insert error:', insertErr);
+            } else if (insertedRow) {
+              customerRow = insertedRow as Record<string, unknown>;
+            }
+          }
+        }
+      } else if (data) {
+        customerRow = data as Record<string, unknown>;
+      }
+
+      if (customerRow) {
         const dbLat =
-          existingRow.customer_lat != null && Number.isFinite(Number(existingRow.customer_lat))
-            ? Number(existingRow.customer_lat)
+          customerRow.customer_lat != null && Number.isFinite(Number(customerRow.customer_lat))
+            ? Number(customerRow.customer_lat)
             : null;
         const dbLng =
-          existingRow.customer_lng != null && Number.isFinite(Number(existingRow.customer_lng))
-            ? Number(existingRow.customer_lng)
+          customerRow.customer_lng != null && Number.isFinite(Number(customerRow.customer_lng))
+            ? Number(customerRow.customer_lng)
             : null;
 
+        const rowName = customerRow.name ? String(customerRow.name) : '';
         const session: CustomerSession = {
-          phone: cleanPhone,
+          id: customerRow.id ? String(customerRow.id) : undefined,
+          phone: customerRow.phone ? String(customerRow.phone) : formattedPhone,
           name:
-            existingRow.name && existingRow.name !== 'Bathinda Foodie'
-              ? existingRow.name
-              : matchingLocal?.name || existingRow.name || 'Bathinda Foodie',
-          saved_address: matchingLocal?.saved_address || existingRow.saved_address || '',
+            rowName && rowName !== 'Bathinda Foodie'
+              ? rowName
+              : matchingLocal?.name || rowName || 'Bathinda Foodie',
+          saved_address:
+            matchingLocal?.saved_address ||
+            (customerRow.saved_address ? String(customerRow.saved_address) : ''),
           house_landmark: matchingLocal?.house_landmark || '',
           locality:
-            matchingLocal?.locality || existingRow.locality || 'Model Town Phase 1',
+            matchingLocal?.locality ||
+            (customerRow.locality ? String(customerRow.locality) : 'Model Town Phase 1'),
           customer_lat: matchingLocal?.customer_lat ?? dbLat,
           customer_lng: matchingLocal?.customer_lng ?? dbLng,
           verified_at: nowIso,
@@ -270,61 +338,14 @@ export async function ensureCustomerRecord(
         saveSessionLocally(session);
         return session;
       }
-
-      // No customer record found — create one automatically in Supabase customers table
-      const defaultName = matchingLocal?.name || 'Bathinda Foodie';
-      const defaultAddress = matchingLocal?.saved_address || '';
-      const defaultLocality = matchingLocal?.locality || 'Model Town Phase 1';
-
-      const { data: insertedRow, error: insertError } = await supabase
-        .from('customers')
-        .upsert(
-          {
-            phone: cleanPhone,
-            name: defaultName,
-            saved_address: defaultAddress,
-            locality: defaultLocality,
-            customer_lat: matchingLocal?.customer_lat ?? null,
-            customer_lng: matchingLocal?.customer_lng ?? null,
-          },
-          { onConflict: 'phone' }
-        )
-        .select('*')
-        .maybeSingle();
-
-      if (insertError) {
-        await supabase.from('customers').upsert(
-          {
-            phone: cleanPhone,
-            name: defaultName,
-            saved_address: defaultAddress,
-            locality: defaultLocality,
-          },
-          { onConflict: 'phone' }
-        );
-      }
-
-      const session: CustomerSession = {
-        phone: cleanPhone,
-        name: insertedRow?.name || defaultName,
-        saved_address: insertedRow?.saved_address || defaultAddress,
-        house_landmark: matchingLocal?.house_landmark || '',
-        locality: insertedRow?.locality || defaultLocality,
-        customer_lat: matchingLocal?.customer_lat ?? null,
-        customer_lng: matchingLocal?.customer_lng ?? null,
-        verified_at: nowIso,
-        is_logged_in: true,
-        msg91_token: msg91Token,
-      };
-      saveSessionLocally(session);
-      return session;
-    } catch {
-      // Fall back smoothly to local session if network hiccups
+    } catch (err) {
+      console.error('Supabase ensureCustomerRecord unexpected error:', err);
     }
   }
 
   const fallbackSession: CustomerSession = {
-    phone: cleanPhone,
+    id: matchingLocal?.id,
+    phone: formattedPhone,
     name: matchingLocal?.name || 'Bathinda Foodie',
     saved_address: matchingLocal?.saved_address || '',
     house_landmark: matchingLocal?.house_landmark || '',
@@ -340,15 +361,18 @@ export async function ensureCustomerRecord(
 }
 
 export async function fetchCustomerProfile(phone: string): Promise<CustomerSession | null> {
+  const { formattedPhone, phone10 } = formatIndianPhone(phone);
   const local = getSavedSession();
-  const matchingLocal = local?.phone === phone ? local : null;
+  const matchingLocal =
+    local && formatIndianPhone(local.phone).phone10 === phone10 ? local : null;
   if (!supabase) return matchingLocal;
 
   try {
     const { data, error } = await supabase
       .from('customers')
       .select('*')
-      .eq('phone', phone)
+      .in('phone', [formattedPhone, phone10, `+${formattedPhone}`])
+      .limit(1)
       .maybeSingle();
 
     if (error || !data) return matchingLocal;
@@ -368,7 +392,8 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
         : null;
 
     const merged: CustomerSession = {
-      phone: data.phone,
+      id: data.id ? String(data.id) : matchingLocal?.id,
+      phone: formattedPhone,
       name: mergedName,
       saved_address: matchingLocal?.saved_address || data.saved_address || '',
       house_landmark: matchingLocal?.house_landmark || '',
@@ -940,12 +965,15 @@ export async function fetchRestaurantCoordsById(
 }
 
 export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
+  const { formattedPhone, phone10 } = formatIndianPhone(phone);
+  const phoneVariants = Array.from(new Set([formattedPhone, phone10, `+${formattedPhone}`].filter(Boolean)));
+
   if (supabase) {
     try {
       const { data, error } = await supabase
         .from('orders')
         .select('*')
-        .eq('customer_phone', phone)
+        .in('customer_phone', phoneVariants)
         .order('created_at', { ascending: false });
 
       if (!error && data) {
@@ -956,7 +984,7 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
     }
   }
   return readLocalOrders()
-    .filter((o) => o.customer_phone === phone)
+    .filter((o) => formatIndianPhone(o.customer_phone).phone10 === phone10)
     .map((o) => mapOrderRow(o as unknown as Record<string, unknown>))
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
@@ -967,6 +995,7 @@ export function subscribeToCustomerOrders(
   phone: string,
   onOrdersChanged: () => void
 ): () => void {
+  const { formattedPhone, phone10 } = formatIndianPhone(phone);
   const handleLocalEvent = () => onOrdersChanged();
   window.addEventListener('bathindabite-orders-updated', handleLocalEvent);
 
@@ -977,7 +1006,7 @@ export function subscribeToCustomerOrders(
   }
 
   realtimeChannelCounter += 1;
-  const channelName = `orders-phone-${phone}-${realtimeChannelCounter}`;
+  const channelName = `orders-phone-${formattedPhone}-${realtimeChannelCounter}`;
   const channel = supabase
     .channel(channelName)
     .on(
@@ -986,7 +1015,7 @@ export function subscribeToCustomerOrders(
         event: '*',
         schema: 'public',
         table: 'orders',
-        filter: `customer_phone=eq.${phone}`,
+        filter: `customer_phone=in.(${formattedPhone},${phone10})`,
       },
       () => {
         onOrdersChanged();
