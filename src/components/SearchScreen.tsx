@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronRight, Minus, Plus, Search, Star, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Minus, Plus, Search, Star, Utensils, X } from 'lucide-react';
+import { searchLiveMenuItems } from '../lib/supabase';
 import { CartItem, MenuItem, Restaurant } from '../types';
-import { getMenuItemPriceMetrics, PriceComparisonLine } from './PriceComparisonLine';
+import {
+  getItemSellingPrice,
+  getMenuItemPriceMetrics,
+  PriceComparisonLine,
+} from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
 
 interface SearchScreenProps {
   restaurants: Restaurant[];
-  menuItems: MenuItem[];
-  loading?: boolean;
   cart: CartItem[];
   onSelectRestaurant: (restaurant: Restaurant) => void;
   onAddItem: (item: MenuItem) => void;
@@ -16,6 +19,7 @@ interface SearchScreenProps {
 
 const POPULAR_CRAVINGS = [
   'Paneer Tikka',
+  'Roll',
   'Malai Chaap',
   'Momos',
   'Pizza',
@@ -26,14 +30,16 @@ const POPULAR_CRAVINGS = [
 
 export const SearchScreen: React.FC<SearchScreenProps> = ({
   restaurants,
-  menuItems,
-  loading = false,
   cart,
   onSelectRestaurant,
   onAddItem,
   onDecrementItem,
 }) => {
   const [query, setQuery] = useState('');
+  const [liveDishes, setLiveDishes] = useState<MenuItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const restaurantMap = useMemo(() => {
     const map = new Map<string, Restaurant>();
@@ -44,31 +50,72 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     return map;
   }, [restaurants]);
 
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      requestSeqRef.current += 1;
+      setLiveDishes([]);
+      setSearching(false);
+      setSearchError(null);
+      return;
+    }
+
+    const currentReq = ++requestSeqRef.current;
+    setSearching(true);
+    setSearchError(null);
+
+    const timer = window.setTimeout(() => {
+      void searchLiveMenuItems(trimmed).then(({ items, error }) => {
+        if (requestSeqRef.current !== currentReq) return;
+        setLiveDishes(items);
+        setSearchError(error);
+        setSearching(false);
+      });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
   const getQty = (itemId: string) =>
     cart.find((c) => c.item.id === itemId)?.quantity || 0;
 
-  const { matchedRestaurants, matchedDishes } = useMemo(() => {
+  const matchedRestaurants = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) {
-      return { matchedRestaurants: [], matchedDishes: [] };
+    if (!q) return [];
+    return restaurants.filter(
+      (r) =>
+        String(r.name || '').toLowerCase().includes(q) ||
+        String(r.locality || '').toLowerCase().includes(q) ||
+        (Array.isArray(r.cuisines) ? r.cuisines : []).some((c) =>
+          String(c || '').toLowerCase().includes(q)
+        )
+    );
+  }, [query, restaurants]);
+
+  const openDishRestaurant = (dish: MenuItem) => {
+    const existing = restaurantMap.get(dish.restaurant_id);
+    if (existing) {
+      onSelectRestaurant(existing);
+      return;
     }
-    return {
-      matchedRestaurants: restaurants.filter(
-        (r) =>
-          String(r.name || '').toLowerCase().includes(q) ||
-          String(r.locality || '').toLowerCase().includes(q) ||
-          (Array.isArray(r.cuisines) ? r.cuisines : []).some((c) =>
-            String(c || '').toLowerCase().includes(q)
-          )
-      ),
-      matchedDishes: menuItems.filter(
-        (m) =>
-          String(m.name || '').toLowerCase().includes(q) ||
-          String(m.category || '').toLowerCase().includes(q) ||
-          String(m.description || '').toLowerCase().includes(q)
-      ),
-    };
-  }, [query, restaurants, menuItems]);
+    if (!dish.restaurant_id) return;
+    onSelectRestaurant({
+      id: dish.restaurant_id,
+      name: dish.restaurant_name || 'Bathinda Kitchen',
+      locality: 'Bathinda',
+      cuisines: [],
+      image_url: dish.image || dish.image_url || '',
+      is_open: true,
+      rating: 4.3,
+      delivery_time: '25-30 mins',
+      min_order: 99,
+      is_pure_veg: dish.is_veg,
+      starting_price: getItemSellingPrice(dish) || 99,
+      delivery_minutes_max: 30,
+    });
+  };
 
   return (
     <div className="min-h-screen pb-32">
@@ -80,7 +127,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search 'Paneer Tikka', 'Momos', 'Burger'..."
+            placeholder="Search 'Paneer Tikka', 'Roll', 'Momos'..."
             className="w-full bg-transparent px-3 py-2 text-sm font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none"
           />
           {query && (
@@ -130,14 +177,20 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                       onClick={() => onSelectRestaurant(rest)}
                       className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-95 transition-transform"
                     >
-                      <img
-                        src={rest.image_url}
-                        alt={rest.name}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-16 h-16 rounded-xl object-cover shrink-0"
-                      />
+                      {rest.image_url ? (
+                        <img
+                          src={rest.image_url}
+                          alt={rest.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-neutral-100"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-orange-50 to-amber-100/70 flex items-center justify-center shrink-0">
+                          <Utensils className="w-6 h-6 text-[#FF4500]/50" />
+                        </div>
+                      )}
                       <div className="min-w-0 flex-1">
                         <p className="font-display text-sm font-bold text-[#1C1C1C] truncate">
                           {rest.name}
@@ -162,17 +215,48 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </section>
             )}
 
-            {matchedDishes.length > 0 && (
+            {searching && (
+              <div className="space-y-2.5" aria-label="Searching dishes">
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-white p-3.5 shadow-sm flex items-center justify-between gap-3 animate-pulse"
+                  >
+                    <div className="flex-1 space-y-2">
+                      <div className="h-3 w-28 rounded bg-neutral-200" />
+                      <div className="h-4 w-44 rounded bg-neutral-200" />
+                      <div className="h-3 w-16 rounded bg-neutral-100" />
+                    </div>
+                    <div className="w-16 h-16 rounded-xl bg-neutral-200 shrink-0" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!searching && searchError && (
+              <div className="rounded-2xl bg-white p-6 text-center shadow-sm space-y-2">
+                <p className="font-display font-bold text-[#1C1C1C]">
+                  Could not search dishes
+                </p>
+                <p className="text-xs text-neutral-500">{searchError}</p>
+              </div>
+            )}
+
+            {!searching && !searchError && liveDishes.length > 0 && (
               <section className="space-y-2.5">
                 <h3 className="font-display text-sm font-bold text-neutral-500">
-                  Dishes ({matchedDishes.length})
+                  Dishes ({liveDishes.length})
                 </h3>
                 <div className="space-y-2.5">
-                  {matchedDishes.map((dish) => {
+                  {liveDishes.map((dish) => {
                     const rest = restaurantMap.get(dish.restaurant_id);
+                    const restaurantLabel = dish.restaurant_name || rest?.name || 'Bathinda Kitchen';
                     const qty = getQty(dish.id);
                     const isClosed = rest ? !rest.is_open : false;
+                    const sellingPrice = getItemSellingPrice(dish);
                     const { otherMin } = getMenuItemPriceMetrics(dish);
+                    const dishImage = dish.image || dish.image_url;
+
                     return (
                       <div
                         key={dish.id}
@@ -180,12 +264,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                       >
                         <div
                           className="min-w-0 flex-1 cursor-pointer"
-                          onClick={() => rest && onSelectRestaurant(rest)}
+                          onClick={() => openDishRestaurant(dish)}
                         >
                           <div className="flex items-center gap-2">
                             <VegBadge isVeg={dish.is_veg} size="sm" />
                             <p className="text-[11px] font-medium text-neutral-500 truncate">
-                              {rest?.name}
+                              {restaurantLabel}
                             </p>
                           </div>
                           <p className="font-display text-sm font-bold text-[#1C1C1C] mt-1">
@@ -194,26 +278,35 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                           <div className="space-y-0.5 mt-0.5">
                             <div className="flex items-baseline gap-1.5">
                               <span className="text-sm font-extrabold text-[#1C1C1C] tabular-nums">
-                                ₹{dish.price}
+                                ₹{sellingPrice}
                               </span>
-                              <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
-                                ₹{otherMin}
-                              </span>
+                              {otherMin > sellingPrice && (
+                                <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
+                                  ₹{otherMin}
+                                </span>
+                              )}
                             </div>
                             <PriceComparisonLine item={dish} />
                           </div>
                         </div>
 
                         <div className="shrink-0 flex flex-col items-center gap-1.5">
-                          <img
-                            src={dish.image_url}
-                            alt={dish.name}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            className="w-16 h-16 rounded-xl object-cover"
-                          />
-                          {!dish.in_stock || isClosed ? (
+                          {dishImage ? (
+                            <img
+                              src={dishImage}
+                              alt={dish.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-16 h-16 rounded-xl object-cover bg-neutral-100"
+                            />
+                          ) : (
+                            <div className="w-16 h-16 rounded-xl bg-neutral-100 border border-neutral-200/70 flex items-center justify-center text-neutral-400">
+                              <Utensils className="w-5 h-5" />
+                            </div>
+                          )}
+
+                          {dish.is_available === false || !dish.in_stock || isClosed ? (
                             <span className="text-[11px] font-semibold text-neutral-400">
                               {isClosed ? 'Closed' : 'Sold Out'}
                             </span>
@@ -254,34 +347,19 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
               </section>
             )}
 
-            {loading && matchedDishes.length === 0 && (
-              <div className="space-y-2.5" aria-label="Searching dishes">
-                {[0, 1].map((idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-2xl bg-white p-3.5 shadow-sm flex items-center justify-between gap-3 animate-pulse"
-                  >
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3 w-24 rounded bg-neutral-200" />
-                      <div className="h-4 w-40 rounded bg-neutral-200" />
-                      <div className="h-3 w-16 rounded bg-neutral-100" />
-                    </div>
-                    <div className="w-16 h-16 rounded-xl bg-neutral-200 shrink-0" />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {!loading && matchedRestaurants.length === 0 && matchedDishes.length === 0 && (
-              <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
-                <p className="font-display font-bold text-[#1C1C1C]">
-                  No results for &ldquo;{query}&rdquo;
-                </p>
-                <p className="text-xs text-neutral-500 mt-1">
-                  Try Paneer Tikka, Malai Chaap, Momos, Pizza, or Thali.
-                </p>
-              </div>
-            )}
+            {!searching &&
+              !searchError &&
+              matchedRestaurants.length === 0 &&
+              liveDishes.length === 0 && (
+                <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
+                  <p className="font-display font-bold text-[#1C1C1C]">
+                    No results for &ldquo;{query}&rdquo;
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    Try Paneer Tikka, Roll, Malai Chaap, Momos, Pizza, or Thali.
+                  </p>
+                </div>
+              )}
           </>
         )}
       </div>

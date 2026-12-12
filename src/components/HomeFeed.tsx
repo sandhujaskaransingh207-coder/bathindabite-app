@@ -8,6 +8,7 @@ import {
   Sparkles,
   Star,
   Tag,
+  Utensils,
 } from 'lucide-react';
 import { MIND_CATEGORIES } from '../data/bathindaData';
 import { LocationData, MenuItem, Restaurant } from '../types';
@@ -283,14 +284,20 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               >
                 <div>
                   <div className="relative h-32 w-full bg-neutral-200 overflow-hidden">
-                    <img
-                      src={signatureDish?.image_url || restaurant.image_url}
-                      alt={signatureDish?.name || restaurant.name}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+                    {signatureDish?.image_url || restaurant.image_url ? (
+                      <img
+                        src={signatureDish?.image_url || restaurant.image_url}
+                        alt={signatureDish?.name || restaurant.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400">
+                        <Utensils className="w-8 h-8" />
+                      </div>
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
                     <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-1 text-xs font-black tracking-tight text-white tabular-nums">
@@ -436,16 +443,26 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               >
                 {/* 16:9 Cover Image */}
                 <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
-                  <img
-                    src={rest.image_url}
-                    alt={rest.name}
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    className={`w-full h-full object-cover ${
-                      !rest.is_open ? 'grayscale opacity-75' : ''
-                    }`}
-                  />
+                  {rest.image_url ? (
+                    <img
+                      src={rest.image_url}
+                      alt={rest.name}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className={`w-full h-full object-cover ${
+                        !rest.is_open ? 'grayscale opacity-75' : ''
+                      }`}
+                    />
+                  ) : (
+                    <div
+                      className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
+                        !rest.is_open ? 'grayscale opacity-75' : ''
+                      }`}
+                    >
+                      <Utensils className="w-10 h-10" />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
                   {!rest.is_open && (

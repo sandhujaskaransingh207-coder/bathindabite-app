@@ -50,14 +50,18 @@ export interface OrderGroceryItem {
 export interface MenuItem {
   id: string;
   restaurant_id: string;
+  restaurant_name?: string;
   name: string;
   category: string;
   price: number;
+  discount_price?: number | null;
   other_app_price?: number;
   rating?: number;
   is_veg: boolean;
   description: string;
+  image?: string | null;
   image_url: string;
+  is_available?: boolean;
   in_stock: boolean;
   is_recommended?: boolean;
 }

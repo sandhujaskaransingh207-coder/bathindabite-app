@@ -3,6 +3,7 @@ import { ChevronRight, Home, ReceiptText, Search, User } from 'lucide-react';
 import { HomeFeed } from './components/HomeFeed';
 import { LoginScreen } from './components/LoginScreen';
 import { OrdersScreen } from './components/OrdersScreen';
+import { getItemSellingPrice } from './components/PriceComparisonLine';
 import { ProfileScreen } from './components/ProfileScreen';
 import { ReplaceCartSheet } from './components/ReplaceCartSheet';
 import { RestaurantMenu } from './components/RestaurantMenu';
@@ -16,7 +17,6 @@ import {
 import { triggerHaptic } from './lib/haptics';
 import {
   createOrder,
-  fetchAllMenuItems,
   fetchCustomerProfile,
   fetchMenuItemsByRestaurant,
   fetchOrdersByPhone,
@@ -84,10 +84,8 @@ export default function App() {
     () => getCachedRestaurants().length === 0
   );
   const [menuCache, setMenuCache] = useState<Record<string, MenuItem[]>>({});
+  const [menuErrors, setMenuErrors] = useState<Record<string, string | null>>({});
   const [loadingMenuForId, setLoadingMenuForId] = useState<string | null>(null);
-  const [searchMenuItems, setSearchMenuItems] = useState<MenuItem[]>([]);
-  const [loadingSearchMenu, setLoadingSearchMenu] = useState(false);
-  const searchMenuLoadedRef = useRef(false);
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
 
   const [location, setLocation] = useState<LocationData | null>(() => loadSavedLocation());
@@ -151,40 +149,40 @@ export default function App() {
     };
   }, []);
 
-  // Load menu items on-demand only AFTER a user taps on a specific restaurant card
-  const handleSelectRestaurant = useCallback(
-    (rest: Restaurant) => {
-      setSelectedRestaurant(rest);
-      setShowCartBar(true);
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  const loadMenuForRestaurant = useCallback((rest: Restaurant, forceRefresh = false) => {
+    if (!forceRefresh && menuCache[rest.id] && menuCache[rest.id].length > 0) {
+      return;
+    }
 
-      if (menuCache[rest.id]) {
-        return;
-      }
+    setLoadingMenuForId(rest.id);
+    setMenuErrors((prev) => ({ ...prev, [rest.id]: null }));
 
-      setLoadingMenuForId(rest.id);
-      void fetchMenuItemsByRestaurant(rest.id, rest.restaurant_id).then((items) => {
+    void fetchMenuItemsByRestaurant(rest.id).then(({ items, error }) => {
+      if (error) {
+        setMenuErrors((prev) => ({ ...prev, [rest.id]: error }));
+      } else {
         setMenuCache((prev) => ({
           ...prev,
           [rest.id]: items,
-          ...(rest.restaurant_id ? { [rest.restaurant_id]: items } : {}),
         }));
-        setLoadingMenuForId((current) => (current === rest.id ? null : current));
-      });
-    },
-    [menuCache]
-  );
-
-  // Lazy-fetch searchable dish catalog only when user opens the Search tab
-  useEffect(() => {
-    if (activeTab !== 'search' || searchMenuLoadedRef.current) return;
-    searchMenuLoadedRef.current = true;
-    setLoadingSearchMenu(true);
-    void fetchAllMenuItems().then((items) => {
-      setSearchMenuItems(items);
-      setLoadingSearchMenu(false);
+      }
+      setLoadingMenuForId((current) => (current === rest.id ? null : current));
     });
-  }, [activeTab]);
+  }, [menuCache]);
+
+  // Load menu items on-demand only AFTER a user taps on a specific restaurant card
+  const handleSelectRestaurant = useCallback(
+    (rest: Restaurant) => {
+      setRestaurants((prev) =>
+        prev.some((r) => r.id === rest.id) ? prev : [...prev, rest]
+      );
+      setSelectedRestaurant(rest);
+      setShowCartBar(true);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      loadMenuForRestaurant(rest);
+    },
+    [loadMenuForRestaurant]
+  );
 
   // Restore saved customer profile and only auto-detect GPS if no location is saved yet
   useEffect(() => {
@@ -302,9 +300,37 @@ export default function App() {
     return map;
   }, [restaurants]);
 
-  const cartRestaurant = cartRestaurantId ? restaurantMap.get(cartRestaurantId) || null : null;
+  const cartRestaurant = useMemo(() => {
+    if (!cartRestaurantId) return null;
+    const found = restaurantMap.get(cartRestaurantId);
+    if (found) return found;
+    if (selectedRestaurant && selectedRestaurant.id === cartRestaurantId) {
+      return selectedRestaurant;
+    }
+    const firstCartItem = cart[0]?.item;
+    if (firstCartItem) {
+      return {
+        id: cartRestaurantId,
+        name: firstCartItem.restaurant_name || 'Bathinda Kitchen',
+        locality: 'Bathinda',
+        cuisines: [],
+        image_url: firstCartItem.image || firstCartItem.image_url || '',
+        is_open: true,
+        rating: 4.3,
+        delivery_time: '25-30 mins',
+        min_order: 99,
+        is_pure_veg: firstCartItem.is_veg,
+        starting_price: getItemSellingPrice(firstCartItem) || 99,
+        delivery_minutes_max: 30,
+      };
+    }
+    return null;
+  }, [cartRestaurantId, restaurantMap, selectedRestaurant, cart]);
   const cartItemCount = cart.reduce((sum, c) => sum + c.quantity, 0);
-  const cartItemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
+  const cartItemTotal = cart.reduce(
+    (sum, c) => sum + getItemSellingPrice(c.item) * c.quantity,
+    0
+  );
 
   // Track vertical scroll direction to hide View Cart bar while scrolling down and reveal immediately on scroll up
   useEffect(() => {
@@ -342,7 +368,7 @@ export default function App() {
   const handleAddItem = (item: MenuItem) => {
     const itemRestaurant = restaurantMap.get(item.restaurant_id);
     if (itemRestaurant && !itemRestaurant.is_open) return;
-    if (!item.in_stock) return;
+    if (item.is_available === false || item.in_stock === false) return;
 
     const itemCanonicalId = itemRestaurant?.id || item.restaurant_id;
     const cartCanonicalId = cartRestaurant?.id || cartRestaurantId;
@@ -383,8 +409,10 @@ export default function App() {
     if (!pendingReplaceItem) return;
     triggerHaptic(20);
     setShowCartBar(true);
+    const itemRestaurant = restaurantMap.get(pendingReplaceItem.restaurant_id);
+    const canonicalRestId = itemRestaurant?.id || pendingReplaceItem.restaurant_id;
     setCart([{ item: pendingReplaceItem, quantity: 1 }]);
-    setCartRestaurantId(pendingReplaceItem.restaurant_id);
+    setCartRestaurantId(canonicalRestId);
     setPendingReplaceItem(null);
   };
 
@@ -450,6 +478,8 @@ export default function App() {
                 restaurant={selectedRestaurant}
                 items={selectedRestaurantItems}
                 loading={loadingMenuForId === selectedRestaurant.id}
+                error={menuErrors[selectedRestaurant.id] || null}
+                onRetry={() => loadMenuForRestaurant(selectedRestaurant, true)}
                 cart={cart}
                 hasCartItems={cartItemCount > 0}
                 isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
@@ -474,8 +504,6 @@ export default function App() {
             ) : activeTab === 'search' ? (
               <SearchScreen
                 restaurants={restaurants}
-                menuItems={searchMenuItems}
-                loading={loadingSearchMenu}
                 cart={cart}
                 onSelectRestaurant={handleSelectRestaurant}
                 onAddItem={handleAddItem}
@@ -623,7 +651,9 @@ export default function App() {
               existingRestaurantName={cartRestaurant?.name || 'another restaurant'}
               newRestaurantName={
                 pendingReplaceItem
-                  ? restaurantMap.get(pendingReplaceItem.restaurant_id)?.name || 'this restaurant'
+                  ? restaurantMap.get(pendingReplaceItem.restaurant_id)?.name ||
+                    pendingReplaceItem.restaurant_name ||
+                    'this restaurant'
                   : ''
               }
               onCancel={() => setPendingReplaceItem(null)}

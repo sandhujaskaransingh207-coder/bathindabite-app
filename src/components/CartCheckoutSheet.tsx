@@ -47,6 +47,7 @@ import {
   Restaurant,
 } from '../types';
 import type { DoorstepPinResult } from './LeafletDoorstepPicker';
+import { getItemSellingPrice } from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
 
 const LazyLeafletDoorstepPicker = React.lazy(() =>
@@ -252,7 +253,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
   if (!isOpen || cart.length === 0 || !restaurant) return null;
 
-  const itemTotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
+  const itemTotal = cart.reduce(
+    (sum, c) => sum + getItemSellingPrice(c.item) * c.quantity,
+    0
+  );
 
   const selectedGroceryEntries = groceryItems
     .map((item) => ({
@@ -417,7 +421,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       const normalizedCartItems = cart.map((c) => ({
         id: c.item.id,
         name: c.item.name,
-        price: c.item.price,
+        price: getItemSellingPrice(c.item),
         quantity: c.quantity,
         is_veg: c.item.is_veg,
       }));
@@ -440,7 +444,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           onPaymentSuccess: async (response) => {
             return createOrder({
               order_id: generatedOrderId,
-              restaurant_id: restaurant.restaurant_id || restaurant.id,
+              restaurant_id: restaurant.id,
               restaurant_name: restaurant.name,
               customer_name: cleanName,
               customer_phone: session.phone,
@@ -498,7 +502,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         expires_at: Date.now() + 30_000,
         payload: {
           order_id: generatedOrderId,
-          restaurant_id: restaurant.restaurant_id || restaurant.id,
+          restaurant_id: restaurant.id,
           restaurant_name: restaurant.name,
           customer_name: cleanName,
           customer_phone: session.phone,
@@ -596,7 +600,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                       {item.name}
                     </p>
                     <p className="text-xs text-neutral-500 tabular-nums mt-0.5">
-                      ₹{item.price} each
+                      ₹{getItemSellingPrice(item)} each
                     </p>
                   </div>
                 </div>
@@ -624,7 +628,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                     </button>
                   </div>
                   <span className="text-sm font-bold text-[#1C1C1C] tabular-nums min-w-[48px] text-right">
-                    ₹{item.price * quantity}
+                    ₹{getItemSellingPrice(item) * quantity}
                   </span>
                 </div>
               </div>

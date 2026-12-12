@@ -11,13 +11,19 @@ import {
   X,
 } from 'lucide-react';
 import { CartItem, MenuItem, Restaurant } from '../types';
-import { getMenuItemPriceMetrics, PriceComparisonLine } from './PriceComparisonLine';
+import {
+  getItemSellingPrice,
+  getMenuItemPriceMetrics,
+  PriceComparisonLine,
+} from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
 
 interface RestaurantMenuProps {
   restaurant: Restaurant;
   items: MenuItem[];
   loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   cart: CartItem[];
   hasCartItems: boolean;
   isCartBarVisible?: boolean;
@@ -32,6 +38,8 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   restaurant,
   items,
   loading = false,
+  error = null,
+  onRetry,
   cart,
   hasCartItems,
   isCartBarVisible,
@@ -49,6 +57,16 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Ensure no default filter or search state hides items when opening a restaurant
+  useEffect(() => {
+    setVegOnly(false);
+    setRatings4Plus(false);
+    setLowerPricesOnly(false);
+    setShowSearch(false);
+    setSearchQuery('');
+    setShowCategoryPopup(false);
+  }, [restaurant.id]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -327,6 +345,27 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               ))}
             </div>
           </div>
+        ) : error ? (
+          <div className="mx-4 mt-3 rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
+            <p className="font-display font-bold text-[#1C1C1C]">Could not load menu</p>
+            <p className="text-xs text-neutral-500">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-[#E23744] text-white text-xs font-bold active:scale-95 transition-transform"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="mx-4 mt-3 rounded-2xl bg-white p-8 text-center shadow-sm space-y-2">
+            <p className="font-display font-bold text-[#1C1C1C]">No dishes found</p>
+            <p className="text-xs text-neutral-500">
+              This restaurant has no dishes listed in its menu right now.
+            </p>
+          </div>
         ) : sections.length === 0 ? (
           <div className="mx-4 mt-3 rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
             <p className="font-display font-bold text-[#1C1C1C]">No dishes match your filter</p>
@@ -366,8 +405,11 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                 {section.items.map((item) => {
                   const qty = getQty(item.id);
                   const isExpanded = Boolean(expandedDescriptions[item.id]);
-                  const canOrder = restaurant.is_open && item.in_stock;
+                  const isAvailable = item.is_available !== false && item.in_stock !== false;
+                  const canOrder = restaurant.is_open && isAvailable;
+                  const sellingPrice = getItemSellingPrice(item);
                   const { otherMin } = getMenuItemPriceMetrics(item);
+                  const dishImage = item.image || item.image_url;
 
                   return (
                     <div
@@ -383,11 +425,13 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                         <div className="space-y-0.5">
                           <div className="flex items-baseline gap-1.5">
                             <span className="text-sm font-extrabold text-[#1C1C1C] tabular-nums">
-                              ₹{item.price}
+                              ₹{sellingPrice}
                             </span>
-                            <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
-                              ₹{otherMin}
-                            </span>
+                            {otherMin > sellingPrice && (
+                              <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
+                                ₹{otherMin}
+                              </span>
+                            )}
                           </div>
                           <PriceComparisonLine item={item} />
                         </div>
@@ -420,19 +464,29 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
 
                       {/* Right 100x100 Photo + Overlapping Zomato ADD Button */}
                       <div className="shrink-0 flex flex-col items-center pb-3 relative">
-                        <img
-                          src={item.image_url}
-                          alt={item.name}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className={`w-[100px] h-[100px] rounded-2xl object-cover shadow-xs ${
-                            !canOrder ? 'grayscale opacity-70' : ''
-                          }`}
-                        />
+                        {dishImage ? (
+                          <img
+                            src={dishImage}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className={`w-[100px] h-[100px] rounded-2xl object-cover shadow-xs bg-neutral-100 ${
+                              !canOrder ? 'grayscale opacity-70' : ''
+                            }`}
+                          />
+                        ) : (
+                          <div
+                            className={`w-[100px] h-[100px] rounded-2xl bg-neutral-100 border border-neutral-200/70 flex items-center justify-center text-neutral-400 shadow-xs ${
+                              !canOrder ? 'grayscale opacity-70' : ''
+                            }`}
+                          >
+                            <Utensils className="w-7 h-7" />
+                          </div>
+                        )}
 
                         <div className="-mt-4 relative z-10">
-                          {!item.in_stock ? (
+                          {!isAvailable ? (
                             <span className="min-h-[34px] px-3 py-1 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-500 text-[11px] font-bold inline-flex items-center justify-center shadow-sm">
                               Sold Out
                             </span>

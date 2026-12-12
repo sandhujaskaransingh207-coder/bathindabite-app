@@ -27,6 +27,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
 const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
+const MOCK_RESTAURANT_IDS = new Set(SAMPLE_RESTAURANTS.map((r) => r.id));
 
 export function getCachedRestaurants(): Restaurant[] {
   try {
@@ -34,7 +35,11 @@ export function getCachedRestaurants(): Restaurant[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return [];
-    return parsed as Restaurant[];
+    const list = parsed as Restaurant[];
+    if (isSupabaseConfigured) {
+      return list.filter((r) => Boolean(r?.id) && !MOCK_RESTAURANT_IDS.has(String(r.id)));
+    }
+    return list;
   } catch {
     return [];
   }
@@ -42,8 +47,12 @@ export function getCachedRestaurants(): Restaurant[] {
 
 export function saveRestaurantsCache(restaurants: Restaurant[]): void {
   try {
-    if (Array.isArray(restaurants) && restaurants.length > 0) {
-      localStorage.setItem(LOCAL_RESTAURANTS_CACHE_KEY, JSON.stringify(restaurants));
+    if (!Array.isArray(restaurants) || restaurants.length === 0) return;
+    const toStore = isSupabaseConfigured
+      ? restaurants.filter((r) => Boolean(r?.id) && !MOCK_RESTAURANT_IDS.has(String(r.id)))
+      : restaurants;
+    if (toStore.length > 0) {
+      localStorage.setItem(LOCAL_RESTAURANTS_CACHE_KEY, JSON.stringify(toStore));
     }
   } catch {
     // ignore storage quota errors
@@ -264,35 +273,22 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
     return SAMPLE_RESTAURANTS;
   }
   try {
-    let { data, error } = await supabase
-      .from('restaurants')
-      .select('*')
-      .order('is_open', { ascending: false })
-      .order('rating', { ascending: false });
+    const { data, error } = await supabase.from('restaurants').select('*');
 
     if (error) {
-      const retry = await supabase.from('restaurants').select('*');
-      data = retry.data;
-      error = retry.error;
+      console.error('Supabase restaurants query error:', error);
+      return getCachedRestaurants();
     }
 
-    if (error || !data || data.length === 0) {
-      const cached = getCachedRestaurants();
-      if (cached.length > 0) return cached;
-      saveRestaurantsCache(SAMPLE_RESTAURANTS);
-      return SAMPLE_RESTAURANTS;
+    if (!data || data.length === 0) {
+      return [];
     }
 
     const mapped = data
       .map((row) => {
-        const sampleMatch = SAMPLE_RESTAURANTS.find(
-          (s) => s.id === row.id || s.id === row.restaurant_id
-        );
         const timeStr = String(row.delivery_time || '25-30 mins');
         const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
-        const maxMin = maxMinMatch
-          ? parseInt(maxMinMatch[1], 10)
-          : sampleMatch?.delivery_minutes_max || 30;
+        const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : 30;
         const isOpen =
           row.is_open !== undefined && row.is_open !== null
             ? Boolean(row.is_open)
@@ -304,27 +300,28 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
             ? Boolean(row.is_pure_veg)
             : row.is_veg !== undefined && row.is_veg !== null
               ? Boolean(row.is_veg)
-              : Boolean(sampleMatch?.is_pure_veg);
+              : false;
+        const rawImage =
+          typeof row.image_url === 'string' && row.image_url.trim()
+            ? row.image_url.trim()
+            : typeof row.image === 'string' && row.image.trim()
+              ? row.image.trim()
+              : '';
 
         return {
           id: String(row.id),
-          restaurant_id: row.restaurant_id ? String(row.restaurant_id) : undefined,
-          name: String(row.name || sampleMatch?.name || 'Bathinda Kitchen'),
-          locality: String(
-            row.locality || row.address || sampleMatch?.locality || 'Bathinda'
-          ),
+          name: String(row.name || 'Bathinda Kitchen'),
+          locality: String(row.locality || row.address || 'Bathinda'),
           cuisines: Array.isArray(row.cuisines)
             ? row.cuisines.filter(Boolean).map(String)
-            : sampleMatch?.cuisines || [],
-          image_url:
-            row.image_url || sampleMatch?.image_url || SAMPLE_RESTAURANTS[0].image_url,
+            : [],
+          image_url: rawImage,
           is_open: isOpen,
           rating: Number(row.rating) || 4.2,
           delivery_time: timeStr,
           min_order: Number(row.min_order) || 99,
           is_pure_veg: isPureVeg,
-          starting_price:
-            Number(row.starting_price) || sampleMatch?.starting_price || 99,
+          starting_price: Number(row.starting_price) || 99,
           delivery_minutes_max: maxMin,
           latitude:
             row.latitude != null && Number.isFinite(Number(row.latitude))
@@ -341,14 +338,15 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
       })
       .sort((a, b) => {
         if (a.is_open !== b.is_open) return a.is_open ? -1 : 1;
-        return b.rating - a.rating;
+        if (b.rating !== a.rating) return b.rating - a.rating;
+        return a.name.localeCompare(b.name);
       });
 
     saveRestaurantsCache(mapped);
     return mapped;
-  } catch {
-    const cached = getCachedRestaurants();
-    return cached.length > 0 ? cached : SAMPLE_RESTAURANTS;
+  } catch (err) {
+    console.error('Supabase restaurants unexpected error:', err);
+    return getCachedRestaurants();
   }
 }
 
@@ -395,12 +393,39 @@ export async function fetchGroceryItems(
 }
 
 function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
+  const rawImage =
+    typeof row.image === 'string' && row.image.trim()
+      ? row.image.trim()
+      : typeof row.image_url === 'string' && row.image_url.trim()
+        ? row.image_url.trim()
+        : '';
+  const isAvailable =
+    row.is_available !== undefined && row.is_available !== null
+      ? Boolean(row.is_available)
+      : row.in_stock !== undefined && row.in_stock !== null
+        ? Boolean(row.in_stock)
+        : true;
+  const discountPrice =
+    row.discount_price != null && Number(row.discount_price) > 0
+      ? Number(row.discount_price)
+      : null;
+
+  const joinedRestaurants = Array.isArray(row.restaurants)
+    ? (row.restaurants[0] as Record<string, unknown> | undefined)
+    : (row.restaurants as Record<string, unknown> | null | undefined);
+  const joinedRestId = joinedRestaurants?.id ? String(joinedRestaurants.id) : '';
+  const joinedRestName = joinedRestaurants?.name
+    ? String(joinedRestaurants.name)
+    : undefined;
+
   return {
     id: String(row.id),
-    restaurant_id: String(row.restaurant_id || ''),
-    name: String(row.name || 'Special Dish'),
-    category: String(row.category || 'Recommended'),
+    restaurant_id: String(row.restaurant_id ?? joinedRestId ?? ''),
+    restaurant_name: joinedRestName,
+    name: String(row.name ?? 'Special Dish'),
+    description: String(row.description ?? ''),
     price: Number(row.price) || 0,
+    discount_price: discountPrice,
     other_app_price:
       row.other_app_price != null && Number(row.other_app_price) > 0
         ? Number(row.other_app_price)
@@ -410,47 +435,132 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
         ? Number(row.rating)
         : undefined,
     is_veg: Boolean(row.is_veg),
-    description: String(row.description || ''),
-    image_url: String(row.image_url || SAMPLE_RESTAURANTS[0].image_url),
-    in_stock: row.in_stock !== false,
+    category: String(row.category || 'Recommended'),
+    image: rawImage || null,
+    image_url: rawImage,
+    is_available: isAvailable,
+    in_stock: isAvailable,
     is_recommended: Boolean(row.is_recommended),
   };
 }
 
+const MENU_ITEM_SELECT_COLUMNS =
+  'id, restaurant_id, name, description, price, discount_price, image, is_available, is_veg, category';
+
 export async function fetchMenuItemsByRestaurant(
-  restaurantId: string,
-  altRestaurantId?: string
-): Promise<MenuItem[]> {
-  const ids = Array.from(
-    new Set([restaurantId, altRestaurantId].filter((v): v is string => Boolean(v)))
-  );
-  if (ids.length === 0) return [];
-  const sampleFallback = SAMPLE_MENU_ITEMS.filter((m) => ids.includes(m.restaurant_id));
-  if (!supabase) return sampleFallback;
+  restaurantId: string
+): Promise<{ items: MenuItem[]; error: string | null }> {
+  if (!restaurantId) return { items: [], error: null };
+  if (!supabase) {
+    return {
+      items: SAMPLE_MENU_ITEMS.filter((m) => m.restaurant_id === restaurantId),
+      error: null,
+    };
+  }
 
   try {
-    const query = supabase.from('menu_items').select('*');
-    const { data, error } =
-      ids.length > 1
-        ? await query.in('restaurant_id', ids)
-        : await query.eq('restaurant_id', ids[0]);
+    const { data, error } = await supabase
+      .from('menu_items')
+      .select(MENU_ITEM_SELECT_COLUMNS)
+      .eq('restaurant_id', restaurantId);
 
-    if (error || !data) return sampleFallback;
-    if (data.length === 0) return sampleFallback;
-    return data.map((row) => mapMenuItemRow(row as Record<string, unknown>));
-  } catch {
-    return sampleFallback;
+    if (error) {
+      console.error('Supabase menu_items query error:', error, { restaurantId });
+      return {
+        items: [],
+        error: error.message || 'Unable to load menu items from Supabase.',
+      };
+    }
+
+    if (!data || data.length === 0) {
+      return { items: [], error: null };
+    }
+
+    return {
+      items: data.map((row) => mapMenuItemRow(row as Record<string, unknown>)),
+      error: null,
+    };
+  } catch (err) {
+    console.error('Supabase menu_items unexpected error:', err, { restaurantId });
+    return {
+      items: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unexpected error while loading menu items.',
+    };
   }
 }
 
-export async function fetchAllMenuItems(): Promise<MenuItem[]> {
-  if (!supabase) return SAMPLE_MENU_ITEMS;
+export async function searchLiveMenuItems(
+  query: string
+): Promise<{ items: MenuItem[]; error: string | null }> {
+  const trimmed = query.trim();
+  if (!trimmed) return { items: [], error: null };
+
+  if (!supabase) {
+    const q = trimmed.toLowerCase();
+    return {
+      items: SAMPLE_MENU_ITEMS.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q) ||
+          m.description.toLowerCase().includes(q)
+      ).slice(0, 25),
+      error: null,
+    };
+  }
+
   try {
-    const { data, error } = await supabase.from('menu_items').select('*');
-    if (error || !data || data.length === 0) return SAMPLE_MENU_ITEMS;
-    return data.map((row) => mapMenuItemRow(row as Record<string, unknown>));
-  } catch {
-    return SAMPLE_MENU_ITEMS;
+    const initial = await supabase
+      .from('menu_items')
+      .select(`${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`)
+      .ilike('name', `%${trimmed}%`)
+      .limit(25);
+
+    let rows: Record<string, unknown>[] | null =
+      (initial.data as Record<string, unknown>[] | null) ?? null;
+    let error = initial.error;
+
+    if (error) {
+      console.error('Supabase live search query error:', error, { query: trimmed });
+      // Fallback if FK join isn't configured in PostgREST schema cache
+      if (error.code === 'PGRST200' || String(error.message || '').includes('relationship')) {
+        const retry = await supabase
+          .from('menu_items')
+          .select(MENU_ITEM_SELECT_COLUMNS)
+          .ilike('name', `%${trimmed}%`)
+          .limit(25);
+        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
+        error = retry.error;
+        if (error) {
+          console.error('Supabase live search fallback query error:', error, { query: trimmed });
+        }
+      }
+    }
+
+    if (error) {
+      return {
+        items: [],
+        error: error.message || 'Failed to search menu items.',
+      };
+    }
+
+    if (!rows || rows.length === 0) {
+      return { items: [], error: null };
+    }
+
+    return {
+      items: rows.map((row) => mapMenuItemRow(row)),
+      error: null,
+    };
+  } catch (err) {
+    console.error('Supabase live search unexpected error:', err, { query: trimmed });
+    return {
+      items: [],
+      error:
+        err instanceof Error ? err.message : 'Unexpected error while searching menu items.',
+    };
   }
 }
 

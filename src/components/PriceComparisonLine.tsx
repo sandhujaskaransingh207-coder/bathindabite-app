@@ -8,19 +8,44 @@ export interface PriceComparisonMetrics {
   hasExplicitOtherPrice: boolean;
 }
 
-export function getMenuItemPriceMetrics(
-  item: Pick<MenuItem, 'price' | 'other_app_price'>
-): PriceComparisonMetrics {
+export function getItemSellingPrice(
+  item: Pick<MenuItem, 'price' | 'discount_price'>
+): number {
   const price = Number(item.price) || 0;
-  const explicitOther =
-    typeof item.other_app_price === 'number' && item.other_app_price > price
-      ? Math.round(item.other_app_price)
+  const discountPrice =
+    item.discount_price != null && Number(item.discount_price) > 0
+      ? Number(item.discount_price)
       : null;
+
+  if (discountPrice !== null && discountPrice < price) {
+    return discountPrice;
+  }
+  return price;
+}
+
+export function getMenuItemPriceMetrics(
+  item: Pick<MenuItem, 'price' | 'discount_price' | 'other_app_price'>
+): PriceComparisonMetrics {
+  const sellingPrice = getItemSellingPrice(item);
+  const rawPrice = Number(item.price) || 0;
+  const discountPrice =
+    item.discount_price != null && Number(item.discount_price) > 0
+      ? Number(item.discount_price)
+      : null;
+
+  const explicitOther =
+    typeof item.other_app_price === 'number' && item.other_app_price > sellingPrice
+      ? Math.round(item.other_app_price)
+      : discountPrice !== null && discountPrice > sellingPrice
+        ? Math.round(discountPrice)
+        : rawPrice > sellingPrice
+          ? Math.round(rawPrice)
+          : null;
 
   if (explicitOther !== null) {
     const percentLower = Math.max(
       1,
-      Math.round(((explicitOther - price) / explicitOther) * 100)
+      Math.round(((explicitOther - sellingPrice) / explicitOther) * 100)
     );
     return {
       percentLower,
@@ -30,9 +55,9 @@ export function getMenuItemPriceMetrics(
     };
   }
 
-  const percentLower = price >= 70 ? 30 : 20;
-  const otherMin = Math.round(price * 1.4);
-  const otherMax = Math.round(price * 1.55);
+  const percentLower = sellingPrice >= 70 ? 30 : 20;
+  const otherMin = Math.round(sellingPrice * 1.4);
+  const otherMax = Math.round(sellingPrice * 1.55);
 
   return {
     percentLower,
