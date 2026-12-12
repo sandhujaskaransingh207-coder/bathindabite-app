@@ -732,6 +732,8 @@ export async function createOrder(
   payload: Omit<Order, 'id' | 'created_at' | 'status'>
 ): Promise<Order> {
   const generatedOrderId = payload.order_id || `BB-${Date.now().toString().slice(-6)}`;
+  const { formattedPhone } = formatIndianPhone(payload.customer_phone);
+  const normalizedCustomerPhone = formattedPhone || payload.customer_phone;
   const normalizedItems = payload.items_json.map((item) => ({
     ...item,
     qty: item.qty ?? item.quantity,
@@ -746,6 +748,7 @@ export async function createOrder(
     ...payload,
     id: localId,
     order_id: generatedOrderId,
+    customer_phone: normalizedCustomerPhone,
     items_json: normalizedItems,
     items: normalizedItems,
     distance_km: payload.distance_km ?? null,
@@ -768,7 +771,7 @@ export async function createOrder(
       restaurant_id: payload.restaurant_id,
       restaurant_name: payload.restaurant_name,
       customer_name: payload.customer_name,
-      customer_phone: payload.customer_phone,
+      customer_phone: normalizedCustomerPhone,
       delivery_address: payload.delivery_address,
       locality: payload.locality,
       latitude: payload.latitude,
@@ -966,7 +969,11 @@ export async function fetchRestaurantCoordsById(
 
 export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
   const { formattedPhone, phone10 } = formatIndianPhone(phone);
-  const phoneVariants = Array.from(new Set([formattedPhone, phone10, `+${formattedPhone}`].filter(Boolean)));
+  if (phone10.length !== 10) return [];
+
+  const phoneVariants = Array.from(
+    new Set([formattedPhone, phone10, `+${formattedPhone}`].filter(Boolean))
+  );
 
   if (supabase) {
     try {
@@ -976,11 +983,13 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
         .in('customer_phone', phoneVariants)
         .order('created_at', { ascending: false });
 
-      if (!error && data) {
+      if (error) {
+        console.error('Supabase fetchOrdersByPhone error:', error);
+      } else if (data) {
         return data.map((row) => mapOrderRow(row as Record<string, unknown>));
       }
-    } catch {
-      // fallback to local
+    } catch (err) {
+      console.error('Supabase fetchOrdersByPhone unexpected error:', err);
     }
   }
   return readLocalOrders()
@@ -999,7 +1008,7 @@ export function subscribeToCustomerOrders(
   const handleLocalEvent = () => onOrdersChanged();
   window.addEventListener('bathindabite-orders-updated', handleLocalEvent);
 
-  if (!supabase) {
+  if (!supabase || phone10.length !== 10) {
     return () => {
       window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
     };

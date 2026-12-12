@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Minus, Plus, Search, Star, Utensils, X } from 'lucide-react';
+import { ChevronRight, Minus, Plus, ReceiptText, Search, Star, Utensils, X } from 'lucide-react';
+import { triggerHaptic } from '../lib/haptics';
 import { searchLiveMenuItems } from '../lib/supabase';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
@@ -12,9 +13,11 @@ import { VegBadge } from './VegBadge';
 interface SearchScreenProps {
   restaurants: Restaurant[];
   cart: CartItem[];
+  activeOrderCount?: number;
   onSelectRestaurant: (restaurant: Restaurant) => void;
   onAddItem: (item: MenuItem) => void;
   onDecrementItem: (itemId: string) => void;
+  onOpenOrders?: () => void;
 }
 
 const POPULAR_CRAVINGS = [
@@ -31,9 +34,11 @@ const POPULAR_CRAVINGS = [
 export const SearchScreen: React.FC<SearchScreenProps> = ({
   restaurants,
   cart,
+  activeOrderCount = 0,
   onSelectRestaurant,
   onAddItem,
   onDecrementItem,
+  onOpenOrders,
 }) => {
   const [query, setQuery] = useState('');
   const [liveDishes, setLiveDishes] = useState<MenuItem[]>([]);
@@ -119,8 +124,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
 
   return (
     <div className="min-h-screen pb-32">
-      <div className="sticky top-0 z-30 bg-white border-b border-neutral-200/70 px-4 py-3">
-        <div className="flex items-center rounded-2xl bg-[#F4F5F7] border border-neutral-200 px-3.5 min-h-[48px] focus-within:border-[#E23744] focus-within:bg-white transition-colors">
+      <div className="sticky top-0 z-30 bg-white border-b border-neutral-200/70 px-4 py-3 flex items-center gap-2">
+        <div className="flex-1 min-w-0 flex items-center rounded-2xl bg-[#F4F5F7] border border-neutral-200 px-3.5 min-h-[46px] focus-within:border-[#E23744] focus-within:bg-white transition-colors">
           <Search className="w-4 h-4 text-[#E23744] shrink-0" />
           <input
             type="text"
@@ -128,7 +133,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search 'Paneer Tikka', 'Roll', 'Momos'..."
-            className="w-full bg-transparent px-3 py-2 text-sm font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none"
+            className="w-full bg-transparent px-2.5 py-2 text-sm font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none"
           />
           {query && (
             <button
@@ -141,6 +146,25 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             </button>
           )}
         </div>
+        {onOpenOrders && (
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(15);
+              onOpenOrders();
+            }}
+            aria-label="My Orders"
+            className="min-h-[46px] px-2.5 rounded-2xl bg-[#F4F5F7] hover:bg-neutral-200/70 border border-neutral-200/80 text-[#1C1C1C] flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+          >
+            <ReceiptText className="w-4 h-4 text-[#E23744]" />
+            <span className="text-xs font-extrabold whitespace-nowrap">My Orders</span>
+            {activeOrderCount > 0 && (
+              <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#E23744] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                {activeOrderCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       <div className="px-4 pt-4 space-y-6">

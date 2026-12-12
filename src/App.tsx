@@ -251,16 +251,13 @@ export default function App() {
     if (!session) return;
     const syncOrderCount = async () => {
       const orders = await fetchOrdersByPhone(session.phone);
-      const latest = orders[0];
-      const isLatestActive =
-        Boolean(pendingBufferOrder) ||
-        Boolean(
-          latest &&
-            !['delivered', 'completed', 'cancelled'].includes(
-              String(latest.status || '').trim().toLowerCase()
-            )
-        );
-      setActiveOrderCount(isLatestActive ? 1 : 0);
+      const activeDbOrders = orders.filter(
+        (o) =>
+          !['delivered', 'completed', 'cancelled'].includes(
+            String(o.status || '').trim().toLowerCase()
+          )
+      ).length;
+      setActiveOrderCount(activeDbOrders + (pendingBufferOrder ? 1 : 0));
     };
     void syncOrderCount();
     const handleOrdersUpdated = () => {
@@ -478,18 +475,34 @@ export default function App() {
                 loading={loadingRestaurants}
                 location={location}
                 detectingLocation={detectingLocation}
+                activeOrderCount={activeOrderCount}
                 isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
                 onOpenLocationSheet={openLocationSheet}
                 onOpenSearch={() => setActiveTab('search')}
+                onOpenOrders={() => {
+                  setConfirmedOnlineOrder(null);
+                  setSelectedRestaurant(null);
+                  setActiveTab('orders');
+                  setShowCartBar(true);
+                  window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                }}
                 onSelectRestaurant={handleSelectRestaurant}
               />
             ) : activeTab === 'search' ? (
               <SearchScreen
                 restaurants={restaurants}
                 cart={cart}
+                activeOrderCount={activeOrderCount}
                 onSelectRestaurant={handleSelectRestaurant}
                 onAddItem={handleAddItem}
                 onDecrementItem={handleDecrementItem}
+                onOpenOrders={() => {
+                  setConfirmedOnlineOrder(null);
+                  setSelectedRestaurant(null);
+                  setActiveTab('orders');
+                  setShowCartBar(true);
+                  window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                }}
               />
             ) : activeTab === 'orders' ? (
               <OrdersScreen
@@ -570,7 +583,7 @@ export default function App() {
                   [
                     { id: 'home', label: 'Home', icon: Home },
                     { id: 'search', label: 'Search', icon: Search },
-                    { id: 'orders', label: 'Orders', icon: ReceiptText },
+                    { id: 'orders', label: 'My Orders', icon: ReceiptText },
                     { id: 'profile', label: 'Profile', icon: User },
                   ] as const
                 ).map((tab) => {
@@ -582,6 +595,9 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         triggerHaptic(15);
+                        if (tab.id === 'orders') {
+                          setConfirmedOnlineOrder(null);
+                        }
                         setSelectedRestaurant(null);
                         setActiveTab(tab.id);
                         setShowCartBar(true);

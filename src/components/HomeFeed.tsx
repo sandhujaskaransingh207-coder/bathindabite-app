@@ -4,6 +4,7 @@ import {
   Clock,
   LocateFixed,
   MapPin,
+  ReceiptText,
   Search,
   Sparkles,
   Star,
@@ -11,6 +12,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { MIND_CATEGORIES } from '../data/bathindaData';
+import { triggerHaptic } from '../lib/haptics';
 import { LocationData, MenuItem, Restaurant } from '../types';
 import { LegalFooter } from './LegalFooter';
 import { HomePWAInstallBanner, PWAInstallButton } from './VegBadge';
@@ -21,9 +23,11 @@ interface HomeFeedProps {
   loading?: boolean;
   location: LocationData | null;
   detectingLocation: boolean;
+  activeOrderCount?: number;
   isCartBarVisible?: boolean;
   onOpenLocationSheet: () => void;
   onOpenSearch: () => void;
+  onOpenOrders: () => void;
   onSelectRestaurant: (restaurant: Restaurant) => void;
 }
 
@@ -35,9 +39,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   loading = false,
   location,
   detectingLocation,
+  activeOrderCount = 0,
   isCartBarVisible = false,
   onOpenLocationSheet,
   onOpenSearch,
+  onOpenOrders,
   onSelectRestaurant,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -147,7 +153,26 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               </p>
             </div>
           </button>
-          <PWAInstallButton variant="compact" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(15);
+                onOpenOrders();
+              }}
+              aria-label="My Orders"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-neutral-200/70 border border-neutral-200/80 text-[#1C1C1C] flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+            >
+              <ReceiptText className="w-3.5 h-3.5 text-[#E23744] shrink-0" />
+              <span className="text-xs font-extrabold whitespace-nowrap">My Orders</span>
+              {activeOrderCount > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#E23744] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                  {activeOrderCount}
+                </span>
+              )}
+            </button>
+            <PWAInstallButton variant="compact" />
+          </div>
         </div>
 
         <button
