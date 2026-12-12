@@ -28,6 +28,9 @@ export interface Restaurant {
   name: string;
   locality: string;
   cuisines: string[];
+  category?: string;
+  tags?: string[];
+  description?: string;
   image_url: string;
   is_open: boolean;
   rating: number;

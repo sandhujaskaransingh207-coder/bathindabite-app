@@ -1,25 +1,40 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronRight,
   Clock,
   LocateFixed,
   MapPin,
+  Minus,
+  Plus,
   ReceiptText,
   Search,
   Sparkles,
   Star,
   Tag,
   Utensils,
+  X,
 } from 'lucide-react';
 import { MIND_CATEGORIES } from '../data/bathindaData';
+import {
+  menuItemMatchesCategory,
+  restaurantMatchesCategory,
+} from '../lib/categoryMatch';
 import { triggerHaptic } from '../lib/haptics';
-import { LocationData, MenuItem, Restaurant } from '../types';
+import { fetchMenuItemsByCategory } from '../lib/supabase';
+import { CartItem, LocationData, MenuItem, Restaurant } from '../types';
 import { LegalFooter } from './LegalFooter';
-import { HomePWAInstallBanner, PWAInstallButton } from './VegBadge';
+import {
+  getItemSellingPrice,
+  getMenuItemPriceMetrics,
+  PriceComparisonLine,
+} from './PriceComparisonLine';
+import { HomePWAInstallBanner, PWAInstallButton, VegBadge } from './VegBadge';
 
 interface HomeFeedProps {
   restaurants: Restaurant[];
   menuItems?: MenuItem[];
+  cart?: CartItem[];
   loading?: boolean;
   location: LocationData | null;
   detectingLocation: boolean;
@@ -29,6 +44,8 @@ interface HomeFeedProps {
   onOpenSearch: () => void;
   onOpenOrders: () => void;
   onSelectRestaurant: (restaurant: Restaurant) => void;
+  onAddItem?: (item: MenuItem) => void;
+  onDecrementItem?: (itemId: string) => void;
 }
 
 type FilterKey = 'pure_veg' | 'open_now' | 'rating_4' | 'under_30';
@@ -36,6 +53,7 @@ type FilterKey = 'pure_veg' | 'open_now' | 'rating_4' | 'under_30';
 export const HomeFeed: React.FC<HomeFeedProps> = ({
   restaurants,
   menuItems = [],
+  cart = [],
   loading = false,
   location,
   detectingLocation,
@@ -45,8 +63,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onOpenSearch,
   onOpenOrders,
   onSelectRestaurant,
+  onAddItem,
+  onDecrementItem,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [categoryDishes, setCategoryDishes] = useState<MenuItem[]>([]);
+  const [categoryRestIds, setCategoryRestIds] = useState<Set<string>>(new Set());
+  const [loadingCategory, setLoadingCategory] = useState(false);
   const [activeFilters, setActiveFilters] = useState<Record<FilterKey, boolean>>({
     pure_veg: false,
     open_now: false,
@@ -54,26 +77,138 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     under_30: false,
   });
 
+  const restaurantsSectionRef = useRef<HTMLElement | null>(null);
+  const categoryReqSeqRef = useRef(0);
+
   const toggleFilter = (key: FilterKey) => {
     setActiveFilters((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  useEffect(() => {
+    if (!selectedCategory) {
+      categoryReqSeqRef.current += 1;
+      setCategoryDishes([]);
+      setCategoryRestIds(new Set());
+      setLoadingCategory(false);
+      return;
+    }
+
+    const reqSeq = ++categoryReqSeqRef.current;
+    setLoadingCategory(true);
+
+    const cuisineMatchedRestIds = restaurants
+      .filter((r) => restaurantMatchesCategory(r, selectedCategory))
+      .map((r) => r.id);
+
+    void fetchMenuItemsByCategory(selectedCategory, cuisineMatchedRestIds).then(
+      ({ items, restaurantIds }) => {
+        if (categoryReqSeqRef.current !== reqSeq) return;
+        setCategoryDishes(items);
+        setCategoryRestIds(new Set(restaurantIds));
+        setLoadingCategory(false);
+      }
+    );
+  }, [selectedCategory, restaurants]);
+
+  const scrollToRestaurantsSection = () => {
+    window.setTimeout(() => {
+      const el = restaurantsSectionRef.current;
+      if (!el) return;
+      const topOffset = el.getBoundingClientRect().top + window.scrollY - 178;
+      window.scrollTo({
+        top: Math.max(0, topOffset),
+        behavior: 'smooth',
+      });
+    }, 60);
+  };
+
+  const handleCategoryClick = (categoryId: string) => {
+    triggerHaptic(15);
+    setSelectedCategory((prev) => {
+      const next = prev === categoryId ? null : categoryId;
+      if (next) {
+        scrollToRestaurantsSection();
+      }
+      return next;
+    });
+  };
+
+  const getCartQty = (itemId: string) =>
+    cart.find((c) => c.item.id === itemId)?.quantity || 0;
+
+  const restaurantLookup = useMemo(() => {
+    const map = new Map<string, Restaurant>();
+    restaurants.forEach((r) => {
+      map.set(r.id, r);
+      if (r.restaurant_id) map.set(r.restaurant_id, r);
+    });
+    return map;
+  }, [restaurants]);
+
+  const passesChipFilters = (rest: Restaurant) => {
+    if (activeFilters.pure_veg && !rest.is_pure_veg) return false;
+    if (activeFilters.open_now && !rest.is_open) return false;
+    if (activeFilters.rating_4 && rest.rating < 4.0) return false;
+    if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
+    return true;
+  };
+
+  const visibleCategoryDishes = useMemo(() => {
+    if (!selectedCategory) return [];
+    const seen = new Set<string>();
+    const combined: MenuItem[] = [];
+
+    for (const item of categoryDishes) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+
+    for (const item of menuItems) {
+      if (!seen.has(item.id) && menuItemMatchesCategory(item, selectedCategory)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+
+    return combined.filter((dish) => {
+      if (activeFilters.pure_veg && !dish.is_veg) return false;
+      const rest = restaurantLookup.get(dish.restaurant_id);
+      if (rest) {
+        if (activeFilters.open_now && !rest.is_open) return false;
+        if (activeFilters.rating_4 && rest.rating < 4.0) return false;
+        if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
+      }
+      return true;
+    });
+  }, [selectedCategory, categoryDishes, menuItems, activeFilters, restaurantLookup]);
+
   const filteredRestaurants = useMemo(() => {
     return restaurants.filter((rest) => {
       if (selectedCategory) {
-        const catLower = selectedCategory.toLowerCase();
-        const matchesCuisine = (Array.isArray(rest.cuisines) ? rest.cuisines : []).some((c) =>
-          String(c || '').toLowerCase().includes(catLower)
+        const matchesMetadata = restaurantMatchesCategory(rest, selectedCategory);
+        const matchesLiveMenu =
+          categoryRestIds.has(rest.id) ||
+          Boolean(rest.restaurant_id && categoryRestIds.has(rest.restaurant_id));
+        const matchesLoadedMenu = menuItems.some(
+          (item) =>
+            (item.restaurant_id === rest.id ||
+              (rest.restaurant_id && item.restaurant_id === rest.restaurant_id)) &&
+            menuItemMatchesCategory(item, selectedCategory)
         );
-        if (!matchesCuisine) return false;
+        if (!matchesMetadata && !matchesLiveMenu && !matchesLoadedMenu) {
+          return false;
+        }
       }
-      if (activeFilters.pure_veg && !rest.is_pure_veg) return false;
-      if (activeFilters.open_now && !rest.is_open) return false;
-      if (activeFilters.rating_4 && rest.rating < 4.0) return false;
-      if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
-      return true;
+      return passesChipFilters(rest);
     });
-  }, [restaurants, selectedCategory, activeFilters]);
+  }, [restaurants, selectedCategory, categoryRestIds, menuItems, activeFilters]);
+
+  const fallbackAllRestaurants = useMemo(() => {
+    const chipMatched = restaurants.filter(passesChipFilters);
+    return chipMatched.length > 0 ? chipMatched : restaurants;
+  }, [restaurants, activeFilters]);
 
   const comparisonCards = useMemo(() => {
     const activeList = restaurants.filter((r) => r.is_open);
@@ -205,17 +340,21 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
 
       {/* "What's on your mind?" Balanced 4-Column Category Grid */}
       <section className="px-4 pt-5">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
             What&apos;s on your mind?
           </h2>
           {selectedCategory && (
             <button
               type="button"
-              onClick={() => setSelectedCategory(null)}
-              className="text-xs font-bold text-[#E23744] min-h-[32px] px-2"
+              onClick={() => {
+                triggerHaptic(15);
+                setSelectedCategory(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl bg-[#E23744]/10 border border-[#E23744]/25 px-2.5 py-1 text-xs font-extrabold text-[#E23744] min-h-[32px] active:scale-95 transition-transform shrink-0"
             >
-              Clear
+              <X className="w-3.5 h-3.5" />
+              <span>Clear Filter / Show All</span>
             </button>
           )}
         </div>
@@ -227,16 +366,15 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               <button
                 key={cat.id}
                 type="button"
-                onClick={() =>
-                  setSelectedCategory((prev) => (prev === cat.id ? null : cat.id))
-                }
+                aria-pressed={isActive}
+                onClick={() => handleCategoryClick(cat.id)}
                 className="flex flex-col items-center gap-1.5 group w-full min-w-0 active:scale-95 transition-transform"
               >
                 <div
                   className={`w-16 h-16 sm:w-[68px] sm:h-[68px] rounded-full overflow-hidden p-0.5 transition-all ${
                     isActive
-                      ? 'ring-2 ring-[#E23744] ring-offset-2 scale-105'
-                      : 'ring-1 ring-neutral-200'
+                      ? 'ring-2 ring-[#E23744] ring-offset-2 border-2 border-[#E23744] bg-[#E23744]/10 scale-105 shadow-md shadow-[#E23744]/20'
+                      : 'ring-1 ring-neutral-200 hover:ring-[#E23744]/40'
                   }`}
                 >
                   <img
@@ -251,7 +389,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 <span
                   className={`text-xs text-center truncate w-full ${
                     isActive
-                      ? 'font-bold text-[#E23744]'
+                      ? 'font-extrabold text-[#E23744]'
                       : 'font-medium text-neutral-700'
                   }`}
                 >
@@ -398,18 +536,221 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         </div>
       </div>
 
-      {/* Restaurant Cards Feed */}
-      <section className="px-4 pt-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
-            {selectedCategory
-              ? `${selectedCategory} in Bathinda`
-              : 'Explore all restaurants'}
-          </h2>
-          <span className="text-xs font-medium text-neutral-500 tabular-nums">
-            {filteredRestaurants.length} places
-          </span>
-        </div>
+      {/* Filtered Dishes + Restaurants Feed */}
+      <section ref={restaurantsSectionRef} className="px-4 pt-4 space-y-4">
+        {selectedCategory ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-extrabold text-[#1C1C1C]">
+                  Matching {selectedCategory} Dishes
+                </h2>
+                <p className="text-[11px] text-neutral-500">
+                  {loadingCategory
+                    ? `Finding ${selectedCategory} dishes across Bathinda...`
+                    : `${visibleCategoryDishes.length} ${
+                        visibleCategoryDishes.length === 1 ? 'dish' : 'dishes'
+                      } across ${filteredRestaurants.length} ${
+                        filteredRestaurants.length === 1 ? 'restaurant' : 'restaurants'
+                      }`}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(15);
+                  setSelectedCategory(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-[#E23744]/30 px-3 py-1.5 text-xs font-extrabold text-[#E23744] shadow-xs active:scale-95 transition-transform shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Show All Restaurants ({restaurants.length})</span>
+              </button>
+            </div>
+
+            {loadingCategory && visibleCategoryDishes.length === 0 ? (
+              <div className="space-y-2.5" aria-label="Loading matching dishes">
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-white p-3.5 shadow-sm flex items-center justify-between gap-3 animate-pulse"
+                  >
+                    <div className="flex-1 space-y-2">
+                      <div className="h-3 w-28 rounded bg-neutral-200" />
+                      <div className="h-4 w-44 rounded bg-neutral-200" />
+                      <div className="h-3 w-16 rounded bg-neutral-100" />
+                    </div>
+                    <div className="w-20 h-20 rounded-xl bg-neutral-200 shrink-0" />
+                  </div>
+                ))}
+              </div>
+            ) : visibleCategoryDishes.length > 0 ? (
+              <div className="space-y-2.5">
+                {visibleCategoryDishes.map((dish) => {
+                  const dishRestaurant = restaurantLookup.get(dish.restaurant_id);
+                  const restaurantLabel =
+                    dishRestaurant?.name || dish.restaurant_name || 'Bathinda Kitchen';
+                  const sellingPrice = getItemSellingPrice(dish);
+                  const { otherMin } = getMenuItemPriceMetrics(dish);
+                  const dishImage = dish.image || dish.image_url;
+                  const qty = getCartQty(dish.id);
+                  const isClosed = dishRestaurant ? !dishRestaurant.is_open : false;
+                  const isUnavailable = dish.is_available === false || !dish.in_stock;
+
+                  const targetRestaurant: Restaurant = dishRestaurant || {
+                    id: dish.restaurant_id,
+                    name: restaurantLabel,
+                    locality: 'Bathinda',
+                    cuisines: [],
+                    image_url: dishImage || '',
+                    is_open: true,
+                    rating: 4.3,
+                    delivery_time: '25-30 mins',
+                    min_order: 99,
+                    is_pure_veg: dish.is_veg,
+                    starting_price: sellingPrice || 99,
+                    delivery_minutes_max: 30,
+                  };
+
+                  const enrichedDish: MenuItem = {
+                    ...dish,
+                    restaurant_name: restaurantLabel,
+                  };
+
+                  return (
+                    <div
+                      key={`cat-dish-${dish.id}`}
+                      className="rounded-2xl bg-white p-3.5 shadow-sm border border-neutral-100 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <VegBadge isVeg={dish.is_veg} size="sm" />
+                          <button
+                            type="button"
+                            onClick={() => onSelectRestaurant(targetRestaurant)}
+                            className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#E23744] hover:underline truncate max-w-full text-left"
+                          >
+                            <span className="truncate">{restaurantLabel}</span>
+                            <ChevronRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        </div>
+
+                        <h3
+                          onClick={() => onSelectRestaurant(targetRestaurant)}
+                          className="font-display text-sm font-extrabold text-[#1C1C1C] leading-snug cursor-pointer"
+                        >
+                          {dish.name}
+                        </h3>
+
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-sm font-extrabold text-[#1C1C1C] tabular-nums">
+                            ₹{sellingPrice}
+                          </span>
+                          {otherMin > sellingPrice && (
+                            <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
+                              ₹{otherMin}
+                            </span>
+                          )}
+                        </div>
+                        <PriceComparisonLine item={dish} />
+                      </div>
+
+                      <div className="shrink-0 flex flex-col items-center gap-1.5">
+                        <div
+                          onClick={() => onSelectRestaurant(targetRestaurant)}
+                          className="w-20 h-20 rounded-xl overflow-hidden bg-neutral-100 border border-neutral-200/70 cursor-pointer"
+                        >
+                          {dishImage ? (
+                            <img
+                              src={dishImage}
+                              alt={dish.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-neutral-400">
+                              <Utensils className="w-6 h-6" />
+                            </div>
+                          )}
+                        </div>
+
+                        {isUnavailable || isClosed ? (
+                          <span className="text-[11px] font-semibold text-neutral-400">
+                            {isClosed ? 'Closed' : 'Sold Out'}
+                          </span>
+                        ) : qty === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => onAddItem?.(enrichedDish)}
+                            className="min-h-[34px] px-4 rounded-xl border border-[#E23744] bg-white text-[#E23744] text-xs font-extrabold active:scale-95 transition-transform shadow-xs"
+                          >
+                            + Add
+                          </button>
+                        ) : (
+                          <div className="min-h-[34px] rounded-xl bg-[#E23744] text-white flex items-center gap-2 px-2 shadow-xs">
+                            <button
+                              type="button"
+                              onClick={() => onDecrementItem?.(dish.id)}
+                              className="w-6 h-7 flex items-center justify-center"
+                              aria-label="Decrease quantity"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="text-xs font-bold tabular-nums">{qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => onAddItem?.(enrichedDish)}
+                              className="w-6 h-7 flex items-center justify-center"
+                              aria-label="Increase quantity"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-center justify-between gap-3">
+                <p className="text-xs font-extrabold text-amber-950 leading-snug">
+                  No {selectedCategory} items added yet — explore all Bathinda restaurants below
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(15);
+                    setSelectedCategory(null);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-white border border-amber-300 text-xs font-extrabold text-[#E23744] shrink-0 active:scale-95 transition-transform"
+                >
+                  Clear Filter
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
+              Explore all restaurants
+            </h2>
+            <span className="text-xs font-medium text-neutral-500 tabular-nums shrink-0">
+              {filteredRestaurants.length} places
+            </span>
+          </div>
+        )}
+
+        {selectedCategory && visibleCategoryDishes.length > 0 && filteredRestaurants.length > 0 && (
+          <div className="flex items-center justify-between pt-2">
+            <h3 className="font-display text-sm font-extrabold text-[#1C1C1C]">
+              Restaurants serving {selectedCategory} ({filteredRestaurants.length})
+            </h3>
+          </div>
+        )}
 
         {loading && restaurants.length === 0 ? (
           <div className="space-y-4" aria-label="Loading restaurants">
@@ -432,7 +773,86 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               </div>
             ))}
           </div>
-        ) : filteredRestaurants.length === 0 ? (
+        ) : selectedCategory && visibleCategoryDishes.length === 0 && !loadingCategory ? (
+          <div className="space-y-4">
+            <div className="space-y-4">
+              {fallbackAllRestaurants.map((rest) => (
+                <button
+                  key={`fallback-${rest.id}`}
+                  type="button"
+                  onClick={() => onSelectRestaurant(rest)}
+                  className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
+                >
+                  <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
+                    {rest.image_url ? (
+                      <img
+                        src={rest.image_url}
+                        alt={rest.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover ${
+                          !rest.is_open ? 'grayscale opacity-75' : ''
+                        }`}
+                      />
+                    ) : (
+                      <div
+                        className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
+                          !rest.is_open ? 'grayscale opacity-75' : ''
+                        }`}
+                      >
+                        <Utensils className="w-10 h-10" />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+
+                    {!rest.is_open && (
+                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                        <span className="px-4 py-1.5 rounded-xl bg-[#1C1C1C]/90 text-white text-xs font-extrabold tracking-widest uppercase">
+                          Closed
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                      <span className="text-sm font-extrabold tracking-tight tabular-nums">
+                        Items at ₹{rest.starting_price}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm">
+                        <Clock className="w-3 h-3 text-[#24963F]" />
+                        {rest.delivery_time}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 space-y-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
+                          {rest.name}
+                        </h3>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
+                        {rest.rating.toFixed(1)}
+                        <Star className="w-3 h-3 fill-white" />
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
+                      <p className="truncate">
+                        {rest.cuisines.join(' · ')}
+                        {rest.is_pure_veg ? ' · Pure Veg' : ''}
+                      </p>
+                      <span className="shrink-0 font-medium text-neutral-600">
+                        {rest.locality}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : filteredRestaurants.length === 0 && !selectedCategory ? (
           <div className="rounded-2xl bg-white p-8 text-center shadow-sm space-y-3">
             <Sparkles className="w-8 h-8 text-neutral-400 mx-auto" />
             <p className="font-display font-bold text-[#1C1C1C]">

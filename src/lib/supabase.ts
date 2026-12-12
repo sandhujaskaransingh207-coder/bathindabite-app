@@ -12,6 +12,10 @@ import {
   OrderStatus,
   Restaurant,
 } from '../types';
+import {
+  getCategoryQueryTerms,
+  menuItemMatchesCategory,
+} from './categoryMatch';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -453,13 +457,36 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
               ? row.image.trim()
               : '';
 
+        const parseStringList = (val: unknown): string[] => {
+          if (Array.isArray(val)) return val.filter(Boolean).map((s) => String(s).trim()).filter(Boolean);
+          if (typeof val === 'string' && val.trim()) {
+            return val
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+          }
+          return [];
+        };
+
+        const cuisinesList = parseStringList(row.cuisines ?? row.cuisine);
+        const tagsList = parseStringList(row.tags ?? row.categories);
+        const categoryStr =
+          typeof row.category === 'string' && row.category.trim()
+            ? row.category.trim()
+            : '';
+        const descriptionStr =
+          typeof row.description === 'string' && row.description.trim()
+            ? row.description.trim()
+            : '';
+
         return {
           id: String(row.id),
           name: String(row.name || 'Bathinda Kitchen'),
           locality: String(row.locality || row.address || 'Bathinda'),
-          cuisines: Array.isArray(row.cuisines)
-            ? row.cuisines.filter(Boolean).map(String)
-            : [],
+          cuisines: cuisinesList,
+          category: categoryStr || undefined,
+          tags: tagsList.length > 0 ? tagsList : undefined,
+          description: descriptionStr || undefined,
           image_url: rawImage,
           is_open: isOpen,
           rating: Number(row.rating) || 4.2,
@@ -705,6 +732,145 @@ export async function searchLiveMenuItems(
       items: [],
       error:
         err instanceof Error ? err.message : 'Unexpected error while searching menu items.',
+    };
+  }
+}
+
+export async function fetchMenuItemsByCategory(
+  categoryId: string,
+  matchingRestaurantIds: string[] = []
+): Promise<{ items: MenuItem[]; restaurantIds: string[]; error: string | null }> {
+  const trimmed = String(categoryId || '').trim();
+  if (!trimmed) return { items: [], restaurantIds: [], error: null };
+
+  const restIdSet = new Set(matchingRestaurantIds.filter(Boolean));
+
+  if (!supabase) {
+    const directMatches = SAMPLE_MENU_ITEMS.filter((m) =>
+      menuItemMatchesCategory(m, trimmed)
+    );
+    const restMatches = SAMPLE_MENU_ITEMS.filter(
+      (m) => !menuItemMatchesCategory(m, trimmed) && restIdSet.has(m.restaurant_id)
+    );
+    const combined = [...directMatches, ...restMatches].slice(0, 80);
+    const restIds = Array.from(new Set(combined.map((m) => m.restaurant_id).filter(Boolean)));
+    return { items: combined, restaurantIds: restIds, error: null };
+  }
+
+  const terms = getCategoryQueryTerms(trimmed);
+  const orFilters = terms
+    .flatMap((term) => {
+      const safe = term.replace(/[,%()]/g, '').trim();
+      if (!safe) return [];
+      return [`name.ilike.%${safe}%`, `category.ilike.%${safe}%`];
+    })
+    .join(',');
+
+  const client = supabase;
+
+  const queryByColumns = async (
+    selectColumns: string,
+    mode: 'or' | 'in',
+    restIdsArray: string[]
+  ) => {
+    const base = client.from('menu_items').select(selectColumns);
+    if (mode === 'or') {
+      return base.or(orFilters).limit(80);
+    }
+    return base.in('restaurant_id', restIdsArray).limit(60);
+  };
+
+  const runCategoryQuery = async (
+    mode: 'or' | 'in',
+    restIdsArray: string[]
+  ): Promise<{ rows: Record<string, unknown>[]; error: string | null }> => {
+    const initial = await queryByColumns(
+      `${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`,
+      mode,
+      restIdsArray
+    );
+    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
+    let error = initial.error;
+
+    if (error) {
+      console.error('Supabase category menu_items query error:', error, {
+        categoryId: trimmed,
+        mode,
+      });
+      if (error.code === 'PGRST200' || String(error.message || '').includes('relationship')) {
+        const retry = await queryByColumns(MENU_ITEM_SELECT_COLUMNS, mode, restIdsArray);
+        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
+        error = retry.error;
+      }
+    }
+
+    if (error) {
+      return {
+        rows: [],
+        error: error.message || 'Failed to filter dishes by category.',
+      };
+    }
+
+    return { rows: rows || [], error: null };
+  };
+
+  try {
+    const tasks: Promise<{ rows: Record<string, unknown>[]; error: string | null }>[] = [];
+
+    if (orFilters) {
+      tasks.push(runCategoryQuery('or', []));
+    }
+
+    const restIdsArray = Array.from(restIdSet).slice(0, 25);
+    if (restIdsArray.length > 0) {
+      tasks.push(runCategoryQuery('in', restIdsArray));
+    }
+
+    if (tasks.length === 0) {
+      return { items: [], restaurantIds: [], error: null };
+    }
+
+    const results = await Promise.all(tasks);
+    const seenIds = new Set<string>();
+    const combinedItems: MenuItem[] = [];
+    let firstError: string | null = null;
+
+    for (const res of results) {
+      if (res.error && !firstError) {
+        firstError = res.error;
+      }
+      for (const row of res.rows) {
+        const mappedItem = mapMenuItemRow(row);
+        if (!seenIds.has(mappedItem.id)) {
+          seenIds.add(mappedItem.id);
+          combinedItems.push(mappedItem);
+        }
+      }
+    }
+
+    // Prioritize items whose name/category directly match the category
+    combinedItems.sort((a, b) => {
+      const aDirect = menuItemMatchesCategory(a, trimmed) ? 0 : 1;
+      const bDirect = menuItemMatchesCategory(b, trimmed) ? 0 : 1;
+      if (aDirect !== bDirect) return aDirect - bDirect;
+      return a.name.localeCompare(b.name);
+    });
+
+    const restIds = Array.from(
+      new Set(combinedItems.map((m) => m.restaurant_id).filter(Boolean))
+    );
+
+    return {
+      items: combinedItems,
+      restaurantIds: restIds,
+      error: combinedItems.length === 0 ? firstError : null,
+    };
+  } catch (err) {
+    console.error('Supabase category menu_items unexpected error:', err, { categoryId: trimmed });
+    return {
+      items: [],
+      restaurantIds: [],
+      error: err instanceof Error ? err.message : 'Unexpected error filtering dishes.',
     };
   }
 }

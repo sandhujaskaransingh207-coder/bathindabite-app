@@ -472,6 +472,7 @@ export default function App() {
             ) : activeTab === 'home' ? (
               <HomeFeed
                 restaurants={restaurants}
+                cart={cart}
                 loading={loadingRestaurants}
                 location={location}
                 detectingLocation={detectingLocation}
@@ -487,6 +488,8 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                 }}
                 onSelectRestaurant={handleSelectRestaurant}
+                onAddItem={handleAddItem}
+                onDecrementItem={handleDecrementItem}
               />
             ) : activeTab === 'search' ? (
               <SearchScreen
