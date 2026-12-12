@@ -102,6 +102,7 @@ export function getSavedSession(): CustomerSession | null {
           : null,
       verified_at: parsed.verified_at || new Date().toISOString(),
       is_logged_in: true,
+      msg91_token: typeof parsed.msg91_token === 'string' ? parsed.msg91_token : undefined,
     };
   } catch {
     return null;
@@ -187,6 +188,7 @@ export async function upsertCustomerProfile(customer: {
     verified_at:
       (isSameUser ? existing?.verified_at : undefined) || new Date().toISOString(),
     is_logged_in: true,
+    msg91_token: isSameUser ? existing?.msg91_token : undefined,
   });
 
   if (!supabase) return;
@@ -218,6 +220,123 @@ export async function upsertCustomerProfile(customer: {
   } catch {
     // fallback already saved locally
   }
+}
+
+export async function ensureCustomerRecord(
+  rawPhone: string,
+  msg91Token?: string
+): Promise<CustomerSession> {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  const cleanPhone = digits.length >= 10 ? digits.slice(-10) : digits;
+
+  const existingLocal = getSavedSession();
+  const matchingLocal = existingLocal?.phone === cleanPhone ? existingLocal : null;
+  const nowIso = new Date().toISOString();
+
+  if (supabase) {
+    try {
+      const { data: existingRow, error: selectError } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('phone', cleanPhone)
+        .maybeSingle();
+
+      if (!selectError && existingRow) {
+        const dbLat =
+          existingRow.customer_lat != null && Number.isFinite(Number(existingRow.customer_lat))
+            ? Number(existingRow.customer_lat)
+            : null;
+        const dbLng =
+          existingRow.customer_lng != null && Number.isFinite(Number(existingRow.customer_lng))
+            ? Number(existingRow.customer_lng)
+            : null;
+
+        const session: CustomerSession = {
+          phone: cleanPhone,
+          name:
+            existingRow.name && existingRow.name !== 'Bathinda Foodie'
+              ? existingRow.name
+              : matchingLocal?.name || existingRow.name || 'Bathinda Foodie',
+          saved_address: matchingLocal?.saved_address || existingRow.saved_address || '',
+          house_landmark: matchingLocal?.house_landmark || '',
+          locality:
+            matchingLocal?.locality || existingRow.locality || 'Model Town Phase 1',
+          customer_lat: matchingLocal?.customer_lat ?? dbLat,
+          customer_lng: matchingLocal?.customer_lng ?? dbLng,
+          verified_at: nowIso,
+          is_logged_in: true,
+          msg91_token: msg91Token || matchingLocal?.msg91_token,
+        };
+        saveSessionLocally(session);
+        return session;
+      }
+
+      // No customer record found — create one automatically in Supabase customers table
+      const defaultName = matchingLocal?.name || 'Bathinda Foodie';
+      const defaultAddress = matchingLocal?.saved_address || '';
+      const defaultLocality = matchingLocal?.locality || 'Model Town Phase 1';
+
+      const { data: insertedRow, error: insertError } = await supabase
+        .from('customers')
+        .upsert(
+          {
+            phone: cleanPhone,
+            name: defaultName,
+            saved_address: defaultAddress,
+            locality: defaultLocality,
+            customer_lat: matchingLocal?.customer_lat ?? null,
+            customer_lng: matchingLocal?.customer_lng ?? null,
+          },
+          { onConflict: 'phone' }
+        )
+        .select('*')
+        .maybeSingle();
+
+      if (insertError) {
+        await supabase.from('customers').upsert(
+          {
+            phone: cleanPhone,
+            name: defaultName,
+            saved_address: defaultAddress,
+            locality: defaultLocality,
+          },
+          { onConflict: 'phone' }
+        );
+      }
+
+      const session: CustomerSession = {
+        phone: cleanPhone,
+        name: insertedRow?.name || defaultName,
+        saved_address: insertedRow?.saved_address || defaultAddress,
+        house_landmark: matchingLocal?.house_landmark || '',
+        locality: insertedRow?.locality || defaultLocality,
+        customer_lat: matchingLocal?.customer_lat ?? null,
+        customer_lng: matchingLocal?.customer_lng ?? null,
+        verified_at: nowIso,
+        is_logged_in: true,
+        msg91_token: msg91Token,
+      };
+      saveSessionLocally(session);
+      return session;
+    } catch {
+      // Fall back smoothly to local session if network hiccups
+    }
+  }
+
+  const fallbackSession: CustomerSession = {
+    phone: cleanPhone,
+    name: matchingLocal?.name || 'Bathinda Foodie',
+    saved_address: matchingLocal?.saved_address || '',
+    house_landmark: matchingLocal?.house_landmark || '',
+    locality: matchingLocal?.locality || 'Model Town Phase 1',
+    customer_lat: matchingLocal?.customer_lat ?? null,
+    customer_lng: matchingLocal?.customer_lng ?? null,
+    verified_at: nowIso,
+    is_logged_in: true,
+    msg91_token: msg91Token,
+  };
+  saveSessionLocally(fallbackSession);
+  return fallbackSession;
 }
 
 export async function fetchCustomerProfile(phone: string): Promise<CustomerSession | null> {
@@ -259,6 +378,7 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
       verified_at:
         matchingLocal?.verified_at || data.created_at || new Date().toISOString(),
       is_logged_in: true,
+      msg91_token: matchingLocal?.msg91_token,
     };
     saveSessionLocally(merged);
     return merged;
@@ -618,42 +738,64 @@ export async function createOrder(
   };
 
   if (supabase) {
-    const { data, error } = await supabase
+    const baseInsert = {
+      order_id: generatedOrderId,
+      restaurant_id: payload.restaurant_id,
+      restaurant_name: payload.restaurant_name,
+      customer_name: payload.customer_name,
+      customer_phone: payload.customer_phone,
+      delivery_address: payload.delivery_address,
+      locality: payload.locality,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      maps_link: payload.maps_link,
+      items_json: normalizedItems,
+      items: normalizedItems,
+      item_total: payload.item_total,
+      delivery_fee: payload.delivery_fee,
+      distance_km: payload.distance_km ?? null,
+      platform_fee: payload.platform_fee,
+      delivery_tip: payload.delivery_tip ?? 0,
+      grocery_store_id: payload.grocery_store_id ?? null,
+      grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
+      grocery_total: payload.grocery_total ?? 0,
+      grocery_addon_fee: payload.grocery_addon_fee ?? 0,
+      grocery_picked_up: payload.grocery_picked_up ?? false,
+      grand_total: payload.grand_total,
+      total_amount: payload.grand_total,
+      payout: payload.item_total,
+      payment_method: payload.payment_method,
+      payment_status: payload.payment_status,
+      razorpay_payment_id: payload.razorpay_payment_id ?? null,
+      status: 'Pending',
+      instructions: payload.instructions,
+    };
+
+    let { data, error } = await supabase
       .from('orders')
       .insert({
-        order_id: generatedOrderId,
-        restaurant_id: payload.restaurant_id,
-        restaurant_name: payload.restaurant_name,
-        customer_name: payload.customer_name,
-        customer_phone: payload.customer_phone,
-        delivery_address: payload.delivery_address,
-        locality: payload.locality,
-        latitude: payload.latitude,
-        longitude: payload.longitude,
-        maps_link: payload.maps_link,
-        items_json: normalizedItems,
-        items: normalizedItems,
-        item_total: payload.item_total,
-        delivery_fee: payload.delivery_fee,
-        distance_km: payload.distance_km ?? null,
-        platform_fee: payload.platform_fee,
-        delivery_tip: payload.delivery_tip ?? 0,
-        grocery_store_id: payload.grocery_store_id ?? null,
-        grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
-        grocery_total: payload.grocery_total ?? 0,
-        grocery_addon_fee: payload.grocery_addon_fee ?? 0,
-        grocery_picked_up: payload.grocery_picked_up ?? false,
-        grand_total: payload.grand_total,
-        total_amount: payload.grand_total,
-        payout: payload.item_total,
-        payment_method: payload.payment_method,
-        payment_status: payload.payment_status,
-        razorpay_payment_id: payload.razorpay_payment_id ?? null,
-        status: 'Pending',
-        instructions: payload.instructions,
+        ...baseInsert,
+        customer_lat: payload.latitude,
+        customer_lng: payload.longitude,
       })
       .select('*')
       .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').includes('customer_lat') ||
+        String(error.message || '').includes('customer_lng'))
+    ) {
+      const retry = await supabase
+        .from('orders')
+        .insert(baseInsert)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       throw new SupabaseOrderError(
@@ -669,7 +811,7 @@ export async function createOrder(
     }
 
     window.dispatchEvent(new CustomEvent('bathindabite-orders-updated'));
-    return data as Order;
+    return mapOrderRow(data as Record<string, unknown>);
   }
 
   const current = readLocalOrders();
@@ -711,14 +853,90 @@ export async function cancelOrder(orderId: string): Promise<{ ok: boolean; error
   return { ok: true };
 }
 
+function parseOptionalCoord(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+export function mapOrderRow(row: Record<string, unknown>): Order {
+  const rawItemsJson = Array.isArray(row.items_json) && row.items_json.length > 0
+    ? row.items_json
+    : Array.isArray(row.items)
+      ? row.items
+      : [];
+
+  return {
+    ...(row as unknown as Order),
+    id: String(row.id || ''),
+    restaurant_id: String(row.restaurant_id || ''),
+    restaurant_name: String(row.restaurant_name || 'Bathinda Kitchen'),
+    customer_name: String(row.customer_name || 'Bathinda Foodie'),
+    customer_phone: String(row.customer_phone || ''),
+    delivery_address: String(row.delivery_address || ''),
+    locality: String(row.locality || 'Bathinda'),
+    latitude: parseOptionalCoord(row.latitude ?? row.customer_lat),
+    longitude: parseOptionalCoord(row.longitude ?? row.customer_lng),
+    maps_link: row.maps_link ? String(row.maps_link) : null,
+    items_json: rawItemsJson as Order['items_json'],
+    grocery_store_id: row.grocery_store_id ? String(row.grocery_store_id) : null,
+    grocery_items: Array.isArray(row.grocery_items)
+      ? (row.grocery_items as Order['grocery_items'])
+      : [],
+    grocery_total: Number(row.grocery_total ?? 0),
+    grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
+    grocery_picked_up: Boolean(row.grocery_picked_up),
+    grand_total: Number(row.grand_total ?? row.total_amount ?? 0),
+    rider_lat: parseOptionalCoord(row.rider_lat),
+    rider_lng: parseOptionalCoord(row.rider_lng),
+    rider_name: row.rider_name ? String(row.rider_name) : null,
+    rider_phone: row.rider_phone ? String(row.rider_phone) : null,
+    restaurant_lat: parseOptionalCoord(row.restaurant_lat),
+    restaurant_lng: parseOptionalCoord(row.restaurant_lng),
+    eta_minutes:
+      row.eta_minutes != null && Number.isFinite(Number(row.eta_minutes))
+        ? Number(row.eta_minutes)
+        : null,
+    estimated_arrival: row.estimated_arrival ? String(row.estimated_arrival) : null,
+  };
+}
+
 export async function updateLocalDemoOrderStatus(orderId: string, status: OrderStatus) {
   const current = readLocalOrders();
   const updated = current.map((o) => {
     if (o.id !== orderId) return o;
-    if (o.status === 'Cancelled' || o.status === 'Delivered') return o;
+    const norm = String(o.status || '').trim().toLowerCase();
+    if (norm === 'cancelled' || norm === 'delivered' || norm === 'completed') return o;
     return { ...o, status };
   });
   writeLocalOrders(updated);
+}
+
+export function updateLocalDemoOrderPatch(orderId: string, patch: Partial<Order>) {
+  const current = readLocalOrders();
+  const updated = current.map((o) => (o.id === orderId ? { ...o, ...patch } : o));
+  writeLocalOrders(updated);
+}
+
+export async function fetchRestaurantCoordsById(
+  restaurantId: string
+): Promise<{ latitude: number; longitude: number } | null> {
+  if (!supabase || !restaurantId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('restaurants')
+      .select('latitude, longitude')
+      .eq('id', restaurantId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    const lat = parseOptionalCoord(data.latitude);
+    const lng = parseOptionalCoord(data.longitude);
+    if (lat === null || lng === null) return null;
+    return { latitude: lat, longitude: lng };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
@@ -731,21 +949,7 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        return data.map((row) => ({
-          ...row,
-          items_json:
-            Array.isArray(row.items_json) && row.items_json.length > 0
-              ? row.items_json
-              : Array.isArray(row.items)
-                ? row.items
-                : [],
-          grocery_store_id: row.grocery_store_id ? String(row.grocery_store_id) : null,
-          grocery_items: Array.isArray(row.grocery_items) ? row.grocery_items : [],
-          grocery_total: Number(row.grocery_total ?? 0),
-          grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
-          grocery_picked_up: Boolean(row.grocery_picked_up),
-          grand_total: Number(row.grand_total ?? row.total_amount ?? 0),
-        })) as Order[];
+        return data.map((row) => mapOrderRow(row as Record<string, unknown>));
       }
     } catch {
       // fallback to local
@@ -753,6 +957,7 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
   }
   return readLocalOrders()
     .filter((o) => o.customer_phone === phone)
+    .map((o) => mapOrderRow(o as unknown as Record<string, unknown>))
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
 
@@ -785,6 +990,50 @@ export function subscribeToCustomerOrders(
       },
       () => {
         onOrdersChanged();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
+    void supabase?.removeChannel(channel);
+  };
+}
+
+export function subscribeToOrderById(
+  orderId: string,
+  onOrderUpdated: (updatedOrder: Order) => void
+): () => void {
+  const handleLocalEvent = () => {
+    const match = readLocalOrders().find((o) => o.id === orderId);
+    if (match) {
+      onOrderUpdated(mapOrderRow(match as unknown as Record<string, unknown>));
+    }
+  };
+  window.addEventListener('bathindabite-orders-updated', handleLocalEvent);
+
+  if (!supabase || !orderId) {
+    return () => {
+      window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
+    };
+  }
+
+  realtimeChannelCounter += 1;
+  const channelName = `order-live-${orderId}-${realtimeChannelCounter}`;
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'orders',
+        filter: `id=eq.${orderId}`,
+      },
+      (payload) => {
+        if (payload?.new && typeof payload.new === 'object') {
+          onOrderUpdated(mapOrderRow(payload.new as Record<string, unknown>));
+        }
       }
     )
     .subscribe();

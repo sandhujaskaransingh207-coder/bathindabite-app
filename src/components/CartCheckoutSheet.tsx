@@ -6,6 +6,7 @@ import {
   CreditCard,
   Heart,
   Lock,
+  MapPin,
   Minus,
   Plus,
   Receipt,
@@ -27,6 +28,9 @@ import {
   calculateDrivingDistanceAndFee,
   computeTieredDeliveryFee,
   estimateRoadDistanceKmFallback,
+  geocodeBathindaAddress,
+  LOCALITY_COORDS,
+  resolveBathindaLocalityFromText,
   saveLocation,
 } from '../lib/location';
 import { triggerHaptic } from '../lib/haptics';
@@ -101,10 +105,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   onStagePendingOrder,
   onOnlineOrderConfirmed,
 }) => {
+  const initialLocality =
+    location?.locality || session.locality || 'Model Town Phase 1';
+  const initialFallbackCoords =
+    LOCALITY_COORDS[initialLocality] || BATHINDA_CENTER;
+
   const [customerName, setCustomerName] = useState(session.name || 'Bathinda Foodie');
-  const [locality, setLocality] = useState(
-    location?.locality || session.locality || 'Model Town Phase 1'
-  );
+  const [locality, setLocality] = useState(initialLocality);
   const [houseLandmark, setHouseLandmark] = useState(session.house_landmark || '');
   const [streetAddress, setStreetAddress] = useState(() =>
     deriveStreetWithoutLandmark(
@@ -113,11 +120,21 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     )
   );
   const [pinLat, setPinLat] = useState<number>(
-    location?.latitude ?? BATHINDA_CENTER.lat
+    location?.latitude ?? session.customer_lat ?? initialFallbackCoords.lat
   );
   const [pinLng, setPinLng] = useState<number>(
-    location?.longitude ?? BATHINDA_CENTER.lng
+    location?.longitude ?? session.customer_lng ?? initialFallbackCoords.lng
   );
+  const [pinSource, setPinSource] = useState<'gps' | 'manual'>(
+    location?.source === 'gps' ? 'gps' : 'manual'
+  );
+  const [externalCenter, setExternalCenter] = useState<{
+    lat: number;
+    lng: number;
+    nonce: number;
+  } | null>(null);
+  const [geocodingAddress, setGeocodingAddress] = useState(false);
+  const [pinStatusNote, setPinStatusNote] = useState<string | null>(null);
   const [selectedPills, setSelectedPills] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
   const [deliveryTip, setDeliveryTip] = useState<number>(0);
@@ -132,6 +149,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
   const wasOpenRef = useRef(false);
   const lastRestaurantIdRef = useRef<string | null>(null);
+  const needsGeocodeRef = useRef(false);
+  const geocodeSeqRef = useRef(0);
 
   const restLat = restaurant?.latitude ?? BATHINDA_CENTER.lat;
   const restLng = restaurant?.longitude ?? BATHINDA_CENTER.lng;
@@ -140,8 +159,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     estimateRoadDistanceKmFallback(
       restLat,
       restLng,
-      location?.latitude ?? BATHINDA_CENTER.lat,
-      location?.longitude ?? BATHINDA_CENTER.lng
+      location?.latitude ?? session.customer_lat ?? initialFallbackCoords.lat,
+      location?.longitude ?? session.customer_lng ?? initialFallbackCoords.lng
     )
   );
   const [deliveryFee, setDeliveryFee] = useState<number>(() =>
@@ -149,8 +168,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       estimateRoadDistanceKmFallback(
         restLat,
         restLng,
-        location?.latitude ?? BATHINDA_CENTER.lat,
-        location?.longitude ?? BATHINDA_CENTER.lng
+        location?.latitude ?? session.customer_lat ?? initialFallbackCoords.lat,
+        location?.longitude ?? session.customer_lng ?? initialFallbackCoords.lng
       )
     )
   );
@@ -162,9 +181,12 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     if (justOpened) {
       setErrorInfo(null);
       setShowChargesPopover(false);
+      setPinStatusNote(null);
+      needsGeocodeRef.current = false;
       setCustomerName(session.name || 'Bathinda Foodie');
       setHouseLandmark(session.house_landmark || '');
-      setLocality(location?.locality || session.locality || 'Model Town Phase 1');
+      const nextLoc = location?.locality || session.locality || 'Model Town Phase 1';
+      setLocality(nextLoc);
       setStreetAddress(
         deriveStreetWithoutLandmark(
           session.saved_address || location?.full_address || '',
@@ -173,10 +195,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       );
       const savedLat = location?.latitude ?? session.customer_lat;
       const savedLng = location?.longitude ?? session.customer_lng;
-      if (savedLat && savedLng) {
-        setPinLat(savedLat);
-        setPinLng(savedLng);
-      }
+      const locCoords = LOCALITY_COORDS[nextLoc] || BATHINDA_CENTER;
+      setPinLat(savedLat ?? locCoords.lat);
+      setPinLng(savedLng ?? locCoords.lng);
+      setPinSource(location?.source === 'gps' ? 'gps' : 'manual');
     }
   }, [
     isOpen,
@@ -184,10 +206,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     session.house_landmark,
     session.saved_address,
     session.locality,
+    session.customer_lat,
+    session.customer_lng,
     location?.locality,
     location?.full_address,
     location?.latitude,
     location?.longitude,
+    location?.source,
   ]);
 
   useEffect(() => {
@@ -336,11 +361,62 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     );
   };
 
+  const buildCombinedTypedAddress = (landmarkVal: string, streetVal: string, locVal: string) => {
+    const tLandmark = landmarkVal.trim();
+    const tStreet = streetVal.trim();
+    if (tLandmark && tStreet && !tStreet.toLowerCase().startsWith(tLandmark.toLowerCase())) {
+      return `${tLandmark}, ${tStreet}`;
+    }
+    return tStreet || tLandmark || `${locVal}, Bathinda, Punjab`;
+  };
+
+  const runForwardGeocodeForAddress = async (
+    rawText: string,
+    targetLocality: string,
+    moveMap = true
+  ) => {
+    const seq = ++geocodeSeqRef.current;
+    const controller = new AbortController();
+    setGeocodingAddress(true);
+
+    const geo = await geocodeBathindaAddress(rawText, targetLocality, controller.signal);
+    if (seq !== geocodeSeqRef.current) return null;
+
+    setGeocodingAddress(false);
+    needsGeocodeRef.current = false;
+    setPinSource('manual');
+    setPinLat(geo.lat);
+    setPinLng(geo.lng);
+    setLocality(geo.locality);
+    setPinStatusNote(
+      geo.source === 'nominatim'
+        ? `Map pin matched "${rawText.trim()}" (${geo.lat.toFixed(4)}, ${geo.lng.toFixed(4)})`
+        : `Map pin centered on ${geo.locality}, Bathinda`
+    );
+
+    if (moveMap) {
+      setExternalCenter({
+        lat: geo.lat,
+        lng: geo.lng,
+        nonce: Date.now(),
+      });
+    }
+
+    return geo;
+  };
+
   const handlePinResolved = (res: DoorstepPinResult) => {
+    needsGeocodeRef.current = false;
     setPinLat(res.lat);
     setPinLng(res.lng);
     setStreetAddress(res.streetAddress);
     setLocality(res.locality);
+    setPinSource(res.source);
+    setPinStatusNote(
+      res.source === 'gps'
+        ? `Using live GPS pin (${res.lat.toFixed(4)}, ${res.lng.toFixed(4)})`
+        : `Pinned on map (${res.lat.toFixed(4)}, ${res.lng.toFixed(4)})`
+    );
 
     const combinedAddress = [houseLandmark.trim(), res.streetAddress.trim()]
       .filter(Boolean)
@@ -358,6 +434,52 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     };
     saveLocation(updatedLoc);
     onLocationUpdated(updatedLoc);
+  };
+
+  const scheduleGeocodeFromTypedInputs = (
+    nextLandmark: string,
+    nextStreet: string,
+    nextLocality: string
+  ) => {
+    setPinSource('manual');
+    needsGeocodeRef.current = true;
+    const combined = [nextLandmark.trim(), nextStreet.trim()].filter(Boolean).join(', ');
+    const inferredLoc = resolveBathindaLocalityFromText(combined, nextLocality);
+    if (inferredLoc !== nextLocality) {
+      setLocality(inferredLoc);
+    }
+
+    if (combined.length < 4) return;
+    const seq = ++geocodeSeqRef.current;
+    window.setTimeout(() => {
+      if (seq !== geocodeSeqRef.current) return;
+      void runForwardGeocodeForAddress(combined, inferredLoc, true);
+    }, 650);
+  };
+
+  const handleLocalityChange = (nextLoc: string) => {
+    setLocality(nextLoc);
+    setPinSource('manual');
+    const locCoords = LOCALITY_COORDS[nextLoc] || BATHINDA_CENTER;
+    setPinLat(locCoords.lat);
+    setPinLng(locCoords.lng);
+    setExternalCenter({
+      lat: locCoords.lat,
+      lng: locCoords.lng,
+      nonce: Date.now(),
+    });
+    setPinStatusNote(`Map pin centered on ${nextLoc}, Bathinda`);
+
+    const typedCombined = [houseLandmark.trim(), streetAddress.trim()]
+      .filter(Boolean)
+      .join(', ');
+    if (typedCombined.length >= 4) {
+      needsGeocodeRef.current = true;
+      void runForwardGeocodeForAddress(`${typedCombined}, ${nextLoc}`, nextLoc, true);
+    } else {
+      needsGeocodeRef.current = false;
+      setStreetAddress(`${nextLoc}, Bathinda, Punjab`);
+    }
   };
 
   const submitOrder = async (method: PaymentMethod) => {
@@ -386,19 +508,44 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
     setPlacingMethod(method);
 
+    let finalLat = pinLat;
+    let finalLng = pinLng;
+    let finalLocality = locality;
+    let finalDistanceKm = distanceKm;
+    let finalDeliveryFee = deliveryFee;
+
+    // If the user typed a manual address/landmark and hasn't had it geocoded yet, geocode it before saving
+    if (pinSource === 'manual' && needsGeocodeRef.current) {
+      const geo = await geocodeBathindaAddress(
+        buildCombinedTypedAddress(trimmedLandmark, trimmedStreet, locality),
+        locality
+      );
+      finalLat = geo.lat;
+      finalLng = geo.lng;
+      finalLocality = geo.locality;
+      setPinLat(finalLat);
+      setPinLng(finalLng);
+      setLocality(finalLocality);
+      needsGeocodeRef.current = false;
+
+      const estKm = estimateRoadDistanceKmFallback(restLat, restLng, finalLat, finalLng);
+      finalDistanceKm = estKm;
+      finalDeliveryFee = computeTieredDeliveryFee(estKm);
+    }
+
     const instructionsCombined = [...selectedPills, customNote.trim()]
       .filter(Boolean)
       .join(', ');
 
-    const mapsLink = `https://www.google.com/maps?q=${pinLat},${pinLng}`;
+    const mapsLink = `https://www.google.com/maps?q=${finalLat},${finalLng}`;
     const persistedLocation: LocationData = {
-      label: `${locality}, Bathinda`,
+      label: `${finalLocality}, Bathinda`,
       full_address: cleanAddress,
-      locality,
-      latitude: pinLat,
-      longitude: pinLng,
+      locality: finalLocality,
+      latitude: finalLat,
+      longitude: finalLng,
       maps_link: mapsLink,
-      source: location?.source || 'gps',
+      source: pinSource,
       updated_at: new Date().toISOString(),
     };
     saveLocation(persistedLocation);
@@ -409,9 +556,9 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       name: cleanName,
       saved_address: cleanAddress,
       house_landmark: houseLandmark.trim(),
-      locality,
-      customer_lat: pinLat,
-      customer_lng: pinLng,
+      locality: finalLocality,
+      customer_lat: finalLat,
+      customer_lng: finalLng,
       is_logged_in: true,
     };
 
@@ -449,14 +596,14 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               customer_name: cleanName,
               customer_phone: session.phone,
               delivery_address: cleanAddress,
-              locality,
-              latitude: pinLat,
-              longitude: pinLng,
+              locality: finalLocality,
+              latitude: finalLat,
+              longitude: finalLng,
               maps_link: mapsLink,
               items_json: normalizedCartItems,
               item_total: itemTotal,
-              delivery_fee: deliveryFee,
-              distance_km: distanceKm,
+              delivery_fee: finalDeliveryFee,
+              distance_km: finalDistanceKm,
               platform_fee: PLATFORM_FEE,
               delivery_tip: deliveryTip,
               grocery_store_id: groceryStoreId,
@@ -507,14 +654,14 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           customer_name: cleanName,
           customer_phone: session.phone,
           delivery_address: cleanAddress,
-          locality,
-          latitude: pinLat,
-          longitude: pinLng,
+          locality: finalLocality,
+          latitude: finalLat,
+          longitude: finalLng,
           maps_link: mapsLink,
           items_json: normalizedCartItems,
           item_total: itemTotal,
-          delivery_fee: deliveryFee,
-          distance_km: distanceKm,
+          delivery_fee: finalDeliveryFee,
+          distance_km: finalDistanceKm,
           platform_fee: PLATFORM_FEE,
           delivery_tip: deliveryTip,
           grocery_store_id: groceryStoreId,
@@ -1009,20 +1156,35 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               }
             >
               <LazyLeafletDoorstepPicker
-                initialLat={location?.latitude ?? session.customer_lat}
-                initialLng={location?.longitude ?? session.customer_lng}
+                initialLat={pinLat}
+                initialLng={pinLng}
                 isOpen={isOpen}
-                autoDetectOnMount={
-                  !session.saved_address && !location?.latitude && !session.customer_lat
-                }
+                autoDetectOnMount={false}
                 heightClassName="h-52"
+                externalCenter={externalCenter}
                 onCoordsChange={(lat, lng) => {
+                  geocodeSeqRef.current += 1;
+                  needsGeocodeRef.current = false;
+                  setPinSource('manual');
                   setPinLat(lat);
                   setPinLng(lng);
                 }}
                 onPinResolved={handlePinResolved}
               />
             </Suspense>
+
+            {(geocodingAddress || pinStatusNote) && (
+              <div className="rounded-xl bg-[#F4F5F7] border border-neutral-200/80 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-700 truncate">
+                  <MapPin className="w-3.5 h-3.5 text-[#E23744] shrink-0" />
+                  <span className="truncate">
+                    {geocodingAddress
+                      ? 'Locating typed address on Bathinda map...'
+                      : pinStatusNote}
+                  </span>
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-3 pt-1">
               <div>
@@ -1054,7 +1216,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 </label>
                 <select
                   value={locality}
-                  onChange={(e) => setLocality(e.target.value)}
+                  onChange={(e) => handleLocalityChange(e.target.value)}
                   className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
                 >
                   {BATHINDA_LOCALITIES.map((loc) => (
@@ -1072,21 +1234,45 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 <input
                   type="text"
                   value={houseLandmark}
-                  onChange={(e) => setHouseLandmark(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setHouseLandmark(val);
+                    scheduleGeocodeFromTypedInputs(val, streetAddress, locality);
+                  }}
                   placeholder="e.g. House No. 114, Street 4, Near Park"
                   className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                  Street / Area Address (Auto-filled from map pin)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-semibold text-neutral-500">
+                    Street / Area Address (Or drag map pin)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={geocodingAddress}
+                    onClick={() =>
+                      void runForwardGeocodeForAddress(
+                        buildCombinedTypedAddress(houseLandmark, streetAddress, locality),
+                        locality,
+                        true
+                      )
+                    }
+                    className="text-[11px] font-bold text-[#E23744] hover:underline disabled:opacity-50"
+                  >
+                    {geocodingAddress ? 'Locating...' : 'Pin This Address'}
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   value={streetAddress}
-                  onChange={(e) => setStreetAddress(e.target.value)}
-                  placeholder="Street, Area, Bathinda"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStreetAddress(val);
+                    scheduleGeocodeFromTypedInputs(houseLandmark, val, locality);
+                  }}
+                  placeholder="e.g. Model Town Phase 1, Bathinda"
                   className="w-full rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 py-2 text-xs font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
                 />
               </div>

@@ -5,9 +5,20 @@ export type OrderStatus =
   | 'Accepted'
   | 'Preparing'
   | 'Ready_for_Pickup'
+  | 'Picked_Up'
   | 'Out_for_Delivery'
   | 'Delivered'
-  | 'Cancelled';
+  | 'Cancelled'
+  | 'pending'
+  | 'accepted'
+  | 'preparing'
+  | 'ready'
+  | 'ready_for_pickup'
+  | 'picked_up'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
 
 export type PaymentMethod = 'ONLINE' | 'Online' | 'COD';
 
@@ -113,6 +124,14 @@ export interface Order {
   status: OrderStatus;
   instructions: string;
   created_at: string;
+  rider_lat?: number | null;
+  rider_lng?: number | null;
+  rider_name?: string | null;
+  rider_phone?: string | null;
+  restaurant_lat?: number | null;
+  restaurant_lng?: number | null;
+  eta_minutes?: number | null;
+  estimated_arrival?: string | null;
 }
 
 export interface CustomerSession {
@@ -125,6 +144,7 @@ export interface CustomerSession {
   customer_lng?: number | null;
   verified_at: string;
   is_logged_in?: boolean;
+  msg91_token?: string;
 }
 
 export interface LocationData {

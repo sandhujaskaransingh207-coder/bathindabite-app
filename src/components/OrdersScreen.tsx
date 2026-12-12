@@ -1,25 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bike,
   CheckCircle2,
+  ChefHat,
   Clock,
   ExternalLink,
+  Navigation,
+  Phone,
   RotateCcw,
   ShoppingBag,
   XCircle,
 } from 'lucide-react';
+import { triggerHaptic } from '../lib/haptics';
+import {
+  BATHINDA_CENTER,
+  calculateHaversineKm,
+  LOCALITY_COORDS,
+} from '../lib/location';
 import {
   fetchOrdersByPhone,
+  fetchRestaurantCoordsById,
   isSupabaseConfigured,
   subscribeToCustomerOrders,
+  subscribeToOrderById,
+  updateLocalDemoOrderPatch,
   updateLocalDemoOrderStatus,
 } from '../lib/supabase';
-import { Order, OrderStatus, PendingBufferOrder } from '../types';
+import { Order, OrderStatus, PendingBufferOrder, Restaurant } from '../types';
 import { VegBadge } from './VegBadge';
+
+const LiveOrderTrackingMap = lazy(() =>
+  import('./LiveOrderTrackingMap').then((m) => ({
+    default: m.LiveOrderTrackingMap,
+  }))
+);
 
 interface OrdersScreenProps {
   customerPhone: string;
+  restaurants?: Restaurant[];
   pendingBufferOrder: PendingBufferOrder | null;
   confirmedOrder?: Order | null;
   bufferSecondsLeft: number;
@@ -31,30 +50,104 @@ interface OrdersScreenProps {
   onBrowseHome: () => void;
 }
 
-const STEP_2_STATUSES = new Set([
+const LIVE_MAP_STATUSES = new Set([
+  'accepted',
+  'preparing',
   'ready',
   'ready_for_pickup',
   'picked_up',
   'out_for_delivery',
-  'delivered',
-  'completed',
 ]);
+
+const TERMINAL_STATUSES = new Set(['delivered', 'completed', 'cancelled']);
+
+function normalizeStatus(status?: string | null): string {
+  return String(status || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+function getStatusDisplayInfo(normStatus: string): {
+  headline: string;
+  badgeText: string;
+  stepIdx: number;
+} {
+  switch (normStatus) {
+    case 'accepted':
+      return {
+        headline: 'Restaurant accepted your order',
+        badgeText: 'Accepted',
+        stepIdx: 1,
+      };
+    case 'preparing':
+      return {
+        headline: 'Kitchen is preparing your meal',
+        badgeText: 'Preparing',
+        stepIdx: 1,
+      };
+    case 'ready':
+    case 'ready_for_pickup':
+      return {
+        headline: 'Order packed & awaiting rider pickup',
+        badgeText: 'Ready for Pickup',
+        stepIdx: 1,
+      };
+    case 'picked_up':
+      return {
+        headline: 'Rider picked up your order',
+        badgeText: 'Picked Up',
+        stepIdx: 2,
+      };
+    case 'out_for_delivery':
+      return {
+        headline: 'Rider is out for delivery near you',
+        badgeText: 'Out for Delivery',
+        stepIdx: 2,
+      };
+    case 'delivered':
+    case 'completed':
+      return {
+        headline: 'Order delivered — enjoy your meal!',
+        badgeText: 'Delivered',
+        stepIdx: 3,
+      };
+    case 'cancelled':
+      return {
+        headline: 'Order cancelled',
+        badgeText: 'Cancelled',
+        stepIdx: 0,
+      };
+    default:
+      return {
+        headline: 'Waiting for restaurant confirmation...',
+        badgeText: 'Pending',
+        stepIdx: 0,
+      };
+  }
+}
 
 const TIMELINE_STEPS = [
   {
-    key: 'confirmation',
-    label: 'Waiting for restaurant confirmation...',
+    key: 'placed',
+    label: 'Order sent to restaurant',
     icon: Clock,
   },
   {
-    key: 'rider',
-    label: 'Rider is on the way to your location',
+    key: 'preparing',
+    label: 'Accepted & preparing in kitchen',
+    icon: ChefHat,
+  },
+  {
+    key: 'delivery',
+    label: 'Rider picked up & out for delivery',
     icon: Bike,
   },
 ] as const;
 
 export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   customerPhone,
+  restaurants = [],
   pendingBufferOrder,
   confirmedOrder,
   bufferSecondsLeft,
@@ -67,15 +160,27 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 }) => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchedRestCoords, setFetchedRestCoords] = useState<
+    Record<string, { latitude: number; longitude: number }>
+  >({});
 
   const latestOrder = orders[0] || confirmedOrder || null;
+  const latestNormalizedStatus = normalizeStatus(latestOrder?.status);
   const hasActiveOrder = Boolean(
-    pendingBufferOrder ||
-      (latestOrder &&
-        !['delivered', 'completed', 'cancelled'].includes(
-          String(latestOrder.status || '').trim().toLowerCase()
-        ))
+    pendingBufferOrder || (latestOrder && !TERMINAL_STATUSES.has(latestNormalizedStatus))
   );
+  const isLiveTrackingActive = Boolean(
+    latestOrder?.id && LIVE_MAP_STATUSES.has(latestNormalizedStatus)
+  );
+
+  const restaurantLookup = useMemo(() => {
+    const map = new Map<string, Restaurant>();
+    restaurants.forEach((r) => {
+      map.set(r.id, r);
+      if (r.restaurant_id) map.set(r.restaurant_id, r);
+    });
+    return map;
+  }, [restaurants]);
 
   const loadOrders = async () => {
     const list = await fetchOrdersByPhone(customerPhone);
@@ -87,7 +192,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     void loadOrders();
   }, [customerPhone, pendingBufferOrder, confirmedOrder?.id]);
 
-  // Keep Supabase Realtime off until an active order is open on the Order Tracking screen
+  // Keep Supabase Realtime off unless an active order is open on Order Tracking
   useEffect(() => {
     if (!hasActiveOrder) return;
     const unsubscribe = subscribeToCustomerOrders(customerPhone, () => {
@@ -96,29 +201,99 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     return unsubscribe;
   }, [customerPhone, hasActiveOrder]);
 
-  // Smooth local progression when running without external Supabase credentials
+  // Direct order.id Realtime subscription for smooth live rider_lat / rider_lng updates without page refresh
+  useEffect(() => {
+    const orderId = latestOrder?.id;
+    if (!orderId || !isLiveTrackingActive) return;
+
+    const unsubscribe = subscribeToOrderById(orderId, (updatedOrder) => {
+      setOrders((prev) => {
+        const exists = prev.some((o) => o.id === updatedOrder.id);
+        if (!exists) return [updatedOrder, ...prev];
+        return prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
+      });
+    });
+
+    return unsubscribe;
+  }, [latestOrder?.id, isLiveTrackingActive]);
+
+  // Fetch restaurant coordinates on-demand if not present on the order or cached restaurants list
+  useEffect(() => {
+    if (!latestOrder?.restaurant_id || !isLiveTrackingActive) return;
+    if (latestOrder.restaurant_lat != null && latestOrder.restaurant_lng != null) return;
+    const fromList = restaurantLookup.get(latestOrder.restaurant_id);
+    if (fromList?.latitude != null && fromList?.longitude != null) return;
+    if (fetchedRestCoords[latestOrder.restaurant_id]) return;
+
+    void fetchRestaurantCoordsById(latestOrder.restaurant_id).then((coords) => {
+      if (coords) {
+        setFetchedRestCoords((prev) => ({
+          ...prev,
+          [latestOrder.restaurant_id]: coords,
+        }));
+      }
+    });
+  }, [
+    latestOrder?.restaurant_id,
+    latestOrder?.restaurant_lat,
+    latestOrder?.restaurant_lng,
+    isLiveTrackingActive,
+    restaurantLookup,
+    fetchedRestCoords,
+  ]);
+
+  // Smooth local demo progression & simulated rider GPS when running without external Supabase credentials
   useEffect(() => {
     if (isSupabaseConfigured) return;
 
     const latest = orders[0];
-    if (!latest || latest.status === 'Delivered' || latest.status === 'Cancelled') return;
+    if (!latest) return;
+    const norm = normalizeStatus(latest.status);
+    if (TERMINAL_STATUSES.has(norm)) return;
 
     const sequence: OrderStatus[] = [
       'Pending',
-      'Ready_for_Pickup',
-      'Out_for_Delivery',
+      'accepted',
+      'preparing',
+      'picked_up',
+      'out_for_delivery',
       'Delivered',
     ];
-    const currentIndex = sequence.indexOf(latest.status);
+    const currentIndex = sequence.findIndex((s) => normalizeStatus(s) === norm);
     if (currentIndex === -1 || currentIndex >= sequence.length - 1) return;
 
-    const delayMs = latest.status === 'Pending' ? 10000 : 8000;
+    const delayMs = norm === 'pending' ? 5000 : 7500;
     const timer = window.setTimeout(() => {
-      void updateLocalDemoOrderStatus(latest.id, sequence[currentIndex + 1]);
+      const nextStatus = sequence[currentIndex + 1];
+      const restInfo = restaurantLookup.get(latest.restaurant_id);
+      const cLat = latest.latitude ?? BATHINDA_CENTER.lat;
+      const cLng = latest.longitude ?? BATHINDA_CENTER.lng;
+      const rLat = latest.restaurant_lat ?? restInfo?.latitude ?? cLat + 0.012;
+      const rLng = latest.restaurant_lng ?? restInfo?.longitude ?? cLng - 0.012;
+
+      if (normalizeStatus(nextStatus) === 'picked_up') {
+        updateLocalDemoOrderPatch(latest.id, {
+          status: nextStatus,
+          rider_name: latest.rider_name || 'Harpreet Singh',
+          rider_phone: latest.rider_phone || '+919876543210',
+          rider_lat: Number((rLat + (cLat - rLat) * 0.25).toFixed(6)),
+          rider_lng: Number((rLng + (cLng - rLng) * 0.25).toFixed(6)),
+        });
+      } else if (normalizeStatus(nextStatus) === 'out_for_delivery') {
+        updateLocalDemoOrderPatch(latest.id, {
+          status: nextStatus,
+          rider_name: latest.rider_name || 'Harpreet Singh',
+          rider_phone: latest.rider_phone || '+919876543210',
+          rider_lat: Number((rLat + (cLat - rLat) * 0.65).toFixed(6)),
+          rider_lng: Number((rLng + (cLng - rLng) * 0.65).toFixed(6)),
+        });
+      } else {
+        void updateLocalDemoOrderStatus(latest.id, nextStatus);
+      }
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [orders]);
+  }, [orders, restaurantLookup]);
 
   const formatTime = (iso: string) => {
     try {
@@ -133,11 +308,63 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     }
   };
 
+  const computeEtaDisplay = (
+    order: Order,
+    normStatus: string,
+    restLat: number,
+    restLng: number,
+    custLat: number,
+    custLng: number
+  ): { rangeText: string; clockText: string } => {
+    if (order.eta_minutes != null && Number.isFinite(order.eta_minutes) && order.eta_minutes > 0) {
+      const mins = Math.round(order.eta_minutes);
+      const arrivalDate = new Date(Date.now() + mins * 60000);
+      const clockText =
+        order.estimated_arrival ||
+        arrivalDate.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+      return {
+        rangeText: `${mins}–${mins + 4} mins`,
+        clockText,
+      };
+    }
+
+    const hasRider =
+      order.rider_lat != null &&
+      order.rider_lng != null &&
+      Number.isFinite(order.rider_lat) &&
+      Number.isFinite(order.rider_lng);
+
+    const originLat = hasRider ? (order.rider_lat as number) : restLat;
+    const originLng = hasRider ? (order.rider_lng as number) : restLng;
+    const roadKm = calculateHaversineKm(originLat, originLng, custLat, custLng) * 1.3;
+    const rideMinutes = Math.max(3, Math.round((roadKm / 22) * 60));
+
+    const prepBuffer =
+      normStatus === 'accepted'
+        ? 12
+        : normStatus === 'preparing'
+          ? 8
+          : normStatus === 'ready' || normStatus === 'ready_for_pickup'
+            ? 4
+            : 1;
+
+    const totalMins = Math.min(45, Math.max(3, rideMinutes + prepBuffer));
+    const arrivalDate = new Date(Date.now() + totalMins * 60000);
+    const clockText =
+      order.estimated_arrival ||
+      arrivalDate.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+
+    return {
+      rangeText: `${totalMins}–${totalMins + 4} mins`,
+      clockText,
+    };
+  };
+
   const renderTimeline = (currentStepIdx: number, isDelivered: boolean) => (
     <div className="space-y-0.5 pl-1">
       {TIMELINE_STEPS.map((step, index) => {
         const Icon = step.icon;
-        const isCompleted = index < currentStepIdx || (index === 1 && isDelivered);
+        const isCompleted = index < currentStepIdx || (index === 2 && isDelivered);
         const isCurrent = index === currentStepIdx && !isDelivered;
         const isUpcoming = index > currentStepIdx;
 
@@ -157,7 +384,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               </div>
               {index < TIMELINE_STEPS.length - 1 && (
                 <div
-                  className={`w-0.5 h-6 transition-colors duration-300 ${
+                  className={`w-0.5 h-5 transition-colors duration-300 ${
                     isCompleted ? 'bg-[#24963F]' : 'bg-neutral-200'
                   }`}
                 />
@@ -383,17 +610,45 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   );
 
   const renderLatestOrder = (order: Order) => {
-    const normalizedStatus = String(order.status || '').trim().toLowerCase();
-    const isCancelled = normalizedStatus === 'cancelled';
-    const isStep2Highlighted = STEP_2_STATUSES.has(normalizedStatus);
-    const isDelivered = normalizedStatus === 'delivered' || normalizedStatus === 'completed';
-    const currentStepIdx = isStep2Highlighted ? 1 : 0;
+    const normStatus = normalizeStatus(order.status);
+    const isCancelled = normStatus === 'cancelled';
+    const isDelivered = normStatus === 'delivered' || normStatus === 'completed';
+    const showLiveMap = LIVE_MAP_STATUSES.has(normStatus);
+    const statusInfo = getStatusDisplayInfo(normStatus);
+
+    const restMeta = restaurantLookup.get(order.restaurant_id);
+    const fetchedCoords = fetchedRestCoords[order.restaurant_id];
+    const localityFallback = LOCALITY_COORDS[order.locality] || BATHINDA_CENTER;
+
+    const custLat = order.latitude ?? localityFallback.lat;
+    const custLng = order.longitude ?? localityFallback.lng;
+    const restLat =
+      order.restaurant_lat ??
+      restMeta?.latitude ??
+      fetchedCoords?.latitude ??
+      custLat + 0.011;
+    const restLng =
+      order.restaurant_lng ??
+      restMeta?.longitude ??
+      fetchedCoords?.longitude ??
+      custLng - 0.011;
+
+    const eta = computeEtaDisplay(order, normStatus, restLat, restLng, custLat, custLng);
+    const cleanRiderPhone = (order.rider_phone || '').replace(/[^\d+]/g, '');
 
     return (
       <section className="space-y-4">
-        <h2 className="font-display text-sm font-extrabold text-[#1C1C1C]">
-          Live Order Tracking
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-extrabold text-[#1C1C1C]">
+            Live Order Tracking
+          </h2>
+          {showLiveMap && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#24963F]/10 border border-[#24963F]/25 px-2.5 py-1 text-[11px] font-extrabold text-[#24963F]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#24963F] animate-pulse" />
+              {statusInfo.badgeText}
+            </span>
+          )}
+        </div>
 
         <div className="rounded-2xl bg-white p-4 shadow-sm space-y-4 border border-neutral-100">
           <div className="flex items-start justify-between gap-3 pb-3 border-b border-neutral-100">
@@ -410,6 +665,87 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               ₹{order.grand_total}
             </span>
           </div>
+
+          {/* Interactive Live Leaflet (OpenStreetMap) Map & Rider/ETA Bar */}
+          {showLiveMap && (
+            <div className="space-y-3">
+              <div className="rounded-xl bg-gradient-to-r from-[#24963F]/10 via-[#24963F]/5 to-transparent border border-[#24963F]/20 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-[#24963F]">
+                    Estimated Arrival
+                  </p>
+                  <p className="font-display text-base font-extrabold text-[#1C1C1C] tabular-nums">
+                    {eta.rangeText}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[11px] font-medium text-neutral-500">Arriving by</p>
+                  <p className="text-xs font-extrabold text-[#1C1C1C] tabular-nums inline-flex items-center gap-1">
+                    <Navigation className="w-3 h-3 text-[#24963F]" />
+                    {eta.clockText}
+                  </p>
+                </div>
+              </div>
+
+              <Suspense
+                fallback={
+                  <div className="h-56 w-full rounded-2xl bg-neutral-100 border border-neutral-200 animate-pulse flex items-center justify-center text-xs font-semibold text-neutral-400">
+                    Loading live OpenStreetMap tracker...
+                  </div>
+                }
+              >
+                <LiveOrderTrackingMap
+                  restaurantName={order.restaurant_name}
+                  restaurantLat={restLat}
+                  restaurantLng={restLng}
+                  customerLat={custLat}
+                  customerLng={custLng}
+                  riderLat={order.rider_lat}
+                  riderLng={order.rider_lng}
+                  riderName={order.rider_name}
+                  statusLabel={statusInfo.badgeText}
+                />
+              </Suspense>
+
+              {/* Rider Info + Direct Call Rider Button */}
+              <div className="rounded-xl bg-[#F4F5F7] border border-neutral-200/80 p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-[#24963F] text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <Bike className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-[#1C1C1C] truncate">
+                      {order.rider_name || 'BathindaBite Rider'}
+                    </p>
+                    <p className="text-[11px] font-medium text-neutral-500 truncate">
+                      {statusInfo.headline}
+                    </p>
+                  </div>
+                </div>
+
+                {cleanRiderPhone ? (
+                  <a
+                    href={`tel:${cleanRiderPhone}`}
+                    onClick={() => triggerHaptic(15)}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#24963F] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 transition-transform"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Rider</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    title="Rider contact becomes active once a delivery partner is assigned"
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-neutral-200 text-neutral-500 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-not-allowed"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Rider</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {!isCancelled &&
             (order.payment_status?.toLowerCase() === 'paid' ||
@@ -438,7 +774,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               </div>
             </div>
           ) : (
-            renderTimeline(currentStepIdx, isDelivered)
+            renderTimeline(statusInfo.stepIdx, isDelivered)
           )}
 
           {/* Items & Delivery Summary */}
@@ -509,7 +845,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E23744]"
                 >
-                  View Rider GPS Pin
+                  View Delivery Pin
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -520,7 +856,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             <div className="rounded-xl bg-neutral-100 px-3.5 py-2.5 text-xs font-semibold text-neutral-600 text-center">
               {isDelivered
                 ? 'Delivered — Enjoy your meal!'
-                : 'Order sent to restaurant — live tracking active.'}
+                : showLiveMap
+                  ? `${statusInfo.headline} · Live GPS updates enabled`
+                  : 'Order sent to restaurant — waiting for confirmation.'}
             </div>
           )}
         </div>

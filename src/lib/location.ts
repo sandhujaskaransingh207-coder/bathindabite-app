@@ -54,6 +54,113 @@ export function matchBathindaLocality(text: string): string {
   return 'Model Town Phase 1';
 }
 
+export function resolveBathindaLocalityFromText(
+  text: string,
+  fallbackLocality = 'Model Town Phase 1'
+): string {
+  const lower = text.toLowerCase();
+  const exact = BATHINDA_LOCALITIES.find((loc) => lower.includes(loc.toLowerCase()));
+  if (exact) return exact;
+  if (lower.includes('model town')) {
+    if (lower.includes('3') || lower.includes('three') || lower.includes('iii')) {
+      return 'Model Town Phase 3';
+    }
+    if (lower.includes('2') || lower.includes('two') || lower.includes('ii')) {
+      return 'Model Town Phase 2';
+    }
+    return 'Model Town Phase 1';
+  }
+  if (lower.includes('ajit')) return 'Ajit Road';
+  if (lower.includes('bibiwala')) return 'Bibiwala Road';
+  if (lower.includes('goniana')) return 'Goniana Road';
+  if (lower.includes('bhagu')) return 'Bhagu Road';
+  if (lower.includes('power house')) return 'Power House Road';
+  if (lower.includes('thermal')) return 'Thermal Colony';
+  if (lower.includes('green city')) return 'Green City';
+  return fallbackLocality;
+}
+
+export async function geocodeBathindaAddress(
+  rawAddress: string,
+  fallbackLocality = 'Model Town Phase 1',
+  signal?: AbortSignal
+): Promise<{
+  lat: number;
+  lng: number;
+  locality: string;
+  source: 'nominatim' | 'locality';
+}> {
+  const cleanedInput = rawAddress.trim();
+  const matchedLocality = resolveBathindaLocalityFromText(cleanedInput, fallbackLocality);
+
+  const normalizedQuery = /bathinda/i.test(cleanedInput)
+    ? /punjab/i.test(cleanedInput)
+      ? cleanedInput
+      : `${cleanedInput}, Punjab`
+    : cleanedInput
+      ? `${cleanedInput}, Bathinda, Punjab`
+      : `${matchedLocality}, Bathinda, Punjab`;
+
+  const tryNominatim = async (queryText: string) => {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&viewbox=74.82,30.30,75.08,30.12&q=${encodeURIComponent(queryText)}`;
+    const res = await fetch(url, {
+      signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+    const first = data?.[0];
+    if (!first?.lat || !first?.lon) return null;
+    const lat = Number(first.lat);
+    const lng = Number(first.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const distFromBathinda = calculateHaversineKm(BATHINDA_CENTER.lat, BATHINDA_CENTER.lng, lat, lng);
+    if (distFromBathinda > 35) return null;
+    return {
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6)),
+      displayName: first.display_name || '',
+    };
+  };
+
+  try {
+    const primaryMatch = await tryNominatim(normalizedQuery);
+    if (primaryMatch) {
+      return {
+        lat: primaryMatch.lat,
+        lng: primaryMatch.lng,
+        locality: resolveBathindaLocalityFromText(
+          `${cleanedInput} ${primaryMatch.displayName}`,
+          matchedLocality
+        ),
+        source: 'nominatim',
+      };
+    }
+
+    if (matchedLocality && cleanedInput.toLowerCase() !== matchedLocality.toLowerCase()) {
+      const localityMatch = await tryNominatim(`${matchedLocality}, Bathinda, Punjab`);
+      if (localityMatch) {
+        return {
+          lat: localityMatch.lat,
+          lng: localityMatch.lng,
+          locality: matchedLocality,
+          source: 'nominatim',
+        };
+      }
+    }
+  } catch {
+    // Fallback to known Bathinda locality coordinates if Nominatim fails or aborts
+  }
+
+  const fallbackCoords = LOCALITY_COORDS[matchedLocality] || BATHINDA_CENTER;
+  return {
+    lat: fallbackCoords.lat,
+    lng: fallbackCoords.lng,
+    locality: matchedLocality,
+    source: 'locality',
+  };
+}
+
 export async function reverseGeocodeBathinda(
   lat: number,
   lon: number

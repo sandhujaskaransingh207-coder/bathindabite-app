@@ -10,7 +10,6 @@ import { RestaurantMenu } from './components/RestaurantMenu';
 import { SearchScreen } from './components/SearchScreen';
 import { OfflineIndicator } from './components/VegBadge';
 import {
-  detectBathindaLocation,
   loadSavedLocation,
   saveLocation,
 } from './lib/location';
@@ -118,23 +117,6 @@ export default function App() {
   const dispatchLockRef = useRef(false);
   const lastScrollYRef = useRef(0);
 
-  const runGPSDetection = useCallback(async (): Promise<LocationData | null> => {
-    setDetectingLocation(true);
-    setGpsError(null);
-    try {
-      const detected = await detectBathindaLocation();
-      setLocation(detected);
-      setDetectingLocation(false);
-      return detected;
-    } catch {
-      setDetectingLocation(false);
-      setGpsError(
-        'Location permission denied or unavailable. Choose your Bathinda locality below.'
-      );
-      return null;
-    }
-  }, []);
-
   // Homepage: render cached restaurants instantly, then quietly refresh from Supabase in background (never preload menu_items)
   useEffect(() => {
     let cancelled = false;
@@ -207,10 +189,7 @@ export default function App() {
         }
       }
     });
-    if (!savedLoc && !(session.customer_lat && session.customer_lng)) {
-      void runGPSDetection();
-    }
-  }, [session?.phone, runGPSDetection]);
+  }, [session?.phone]);
 
   const dispatchPendingOrderToSupabase = useCallback(async (buffered: PendingBufferOrder) => {
     if (dispatchLockRef.current) return;
@@ -512,6 +491,7 @@ export default function App() {
             ) : activeTab === 'orders' ? (
               <OrdersScreen
                 customerPhone={session.phone}
+                restaurants={restaurants}
                 pendingBufferOrder={pendingBufferOrder}
                 confirmedOrder={confirmedOnlineOrder}
                 bufferSecondsLeft={bufferSecondsLeft}

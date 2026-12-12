@@ -3,7 +3,9 @@ import { Check, MapPin, X } from 'lucide-react';
 import { BATHINDA_LOCALITIES } from '../data/bathindaData';
 import {
   BATHINDA_CENTER,
+  geocodeBathindaAddress,
   LOCALITY_COORDS,
+  resolveBathindaLocalityFromText,
   saveLocation,
 } from '../lib/location';
 import { upsertCustomerProfile } from '../lib/supabase';
@@ -65,20 +67,27 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
     )
   );
   const [pinSource, setPinSource] = useState<'gps' | 'manual'>(
-    currentLocation?.source || 'gps'
+    currentLocation?.source === 'gps' ? 'gps' : 'manual'
   );
   const [savingLocation, setSavingLocation] = useState(false);
+  const [geocodingAddress, setGeocodingAddress] = useState(false);
   const [externalCenter, setExternalCenter] = useState<{
     lat: number;
     lng: number;
     nonce: number;
   } | null>(null);
+  const needsGeocodeRef = React.useRef(false);
+  const geocodeSeqRef = React.useRef(0);
 
   useEffect(() => {
     if (isOpen) {
-      setPinLat(currentLocation?.latitude ?? session.customer_lat ?? BATHINDA_CENTER.lat);
-      setPinLng(currentLocation?.longitude ?? session.customer_lng ?? BATHINDA_CENTER.lng);
-      setLocality(currentLocation?.locality || session.locality || 'Model Town Phase 1');
+      needsGeocodeRef.current = false;
+      const nextLoc = currentLocation?.locality || session.locality || 'Model Town Phase 1';
+      const fallbackCoords = LOCALITY_COORDS[nextLoc] || BATHINDA_CENTER;
+      setPinLat(currentLocation?.latitude ?? session.customer_lat ?? fallbackCoords.lat);
+      setPinLng(currentLocation?.longitude ?? session.customer_lng ?? fallbackCoords.lng);
+      setLocality(nextLoc);
+      setPinSource(currentLocation?.source === 'gps' ? 'gps' : 'manual');
       setHouseStreetInput(session.house_landmark || '');
       const initialStreet = stripStreetPrefix(
         currentLocation?.full_address || session.saved_address || '',
@@ -92,7 +101,39 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
 
   if (!isOpen) return null;
 
+  const scheduleGeocodeFromInputs = (nextLandmark: string, nextStreet: string) => {
+    setPinSource('manual');
+    needsGeocodeRef.current = true;
+    const combined = [nextLandmark.trim(), nextStreet.trim()].filter(Boolean).join(', ');
+    const inferredLocality = resolveBathindaLocalityFromText(combined, locality);
+    if (inferredLocality !== locality) {
+      setLocality(inferredLocality);
+    }
+
+    if (combined.length < 4) return;
+    const seq = ++geocodeSeqRef.current;
+    window.setTimeout(() => {
+      if (seq !== geocodeSeqRef.current) return;
+      setGeocodingAddress(true);
+      void geocodeBathindaAddress(combined, inferredLocality).then((geo) => {
+        if (seq !== geocodeSeqRef.current) return;
+        setGeocodingAddress(false);
+        needsGeocodeRef.current = false;
+        setPinLat(geo.lat);
+        setPinLng(geo.lng);
+        setLocality(geo.locality);
+        setPinLabel(`${geo.locality}, Bathinda`);
+        setExternalCenter({
+          lat: geo.lat,
+          lng: geo.lng,
+          nonce: Date.now(),
+        });
+      });
+    }, 650);
+  };
+
   const handlePinResolved = (res: DoorstepPinResult) => {
+    needsGeocodeRef.current = false;
     setPinLat(res.lat);
     setPinLng(res.lng);
     setPinLabel(res.label);
@@ -113,13 +154,25 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
         ? `${trimmedLandmark}, ${trimmedStreet}`
         : trimmedLandmark || trimmedStreet || `${locality}, Bathinda, Punjab`;
 
+    let finalLat = pinLat;
+    let finalLng = pinLng;
+    let finalLocality = locality;
+
+    if (pinSource === 'manual' && needsGeocodeRef.current) {
+      const geo = await geocodeBathindaAddress(combinedAddress, locality);
+      finalLat = geo.lat;
+      finalLng = geo.lng;
+      finalLocality = geo.locality;
+      needsGeocodeRef.current = false;
+    }
+
     const finalLocation: LocationData = {
-      label: pinLabel || `${locality}, Bathinda`,
+      label: pinSource === 'gps' ? pinLabel : `${finalLocality}, Bathinda`,
       full_address: combinedAddress,
-      locality,
-      latitude: pinLat,
-      longitude: pinLng,
-      maps_link: `https://www.google.com/maps?q=${pinLat},${pinLng}`,
+      locality: finalLocality,
+      latitude: finalLat,
+      longitude: finalLng,
+      maps_link: `https://www.google.com/maps?q=${finalLat},${finalLng}`,
       source: pinSource,
       updated_at: new Date().toISOString(),
     };
@@ -128,9 +181,9 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
       ...session,
       saved_address: combinedAddress,
       house_landmark: trimmedLandmark,
-      locality,
-      customer_lat: pinLat,
-      customer_lng: pinLng,
+      locality: finalLocality,
+      customer_lat: finalLat,
+      customer_lng: finalLng,
       is_logged_in: true,
     };
 
@@ -183,13 +236,16 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
             }
           >
             <LazyLeafletDoorstepPicker
-              initialLat={currentLocation?.latitude ?? session.customer_lat}
-              initialLng={currentLocation?.longitude ?? session.customer_lng}
+              initialLat={pinLat}
+              initialLng={pinLng}
               isOpen={isOpen}
-              autoDetectOnMount={!currentLocation?.latitude && !session.customer_lat}
+              autoDetectOnMount={false}
               heightClassName="h-60"
               externalCenter={externalCenter}
               onCoordsChange={(lat, lng) => {
+                geocodeSeqRef.current += 1;
+                needsGeocodeRef.current = false;
+                setPinSource('manual');
                 setPinLat(lat);
                 setPinLng(lng);
               }}
@@ -206,20 +262,35 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
               <input
                 type="text"
                 value={houseStreetInput}
-                onChange={(e) => setHouseStreetInput(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setHouseStreetInput(val);
+                  scheduleGeocodeFromInputs(val, streetAddress);
+                }}
                 placeholder="e.g. House No. 114, Street 4, Near Gol Diggi"
                 className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                Area / Colony (Auto-filled from map pin)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-semibold text-neutral-600">
+                  Area / Colony (Or drag map pin)
+                </label>
+                {geocodingAddress && (
+                  <span className="text-[10px] font-semibold text-[#E23744]">
+                    Locating on map...
+                  </span>
+                )}
+              </div>
               <textarea
                 rows={2}
                 value={streetAddress}
-                onChange={(e) => setStreetAddress(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStreetAddress(val);
+                  scheduleGeocodeFromInputs(houseStreetInput, val);
+                }}
                 placeholder="Move satellite map pin or type street/area in Bathinda"
                 className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-medium text-[#1C1C1C] focus:border-[#E23744] focus:outline-none"
               />
@@ -248,6 +319,8 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
                     key={loc}
                     type="button"
                     onClick={() => {
+                      geocodeSeqRef.current += 1;
+                      needsGeocodeRef.current = false;
                       const coords = LOCALITY_COORDS[loc] || BATHINDA_CENTER;
                       setLocality(loc);
                       setPinLabel(`${loc}, Bathinda`);

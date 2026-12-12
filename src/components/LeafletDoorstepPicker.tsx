@@ -35,7 +35,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   initialLat,
   initialLng,
   isOpen = true,
-  autoDetectOnMount = true,
+  autoDetectOnMount = false,
   heightClassName = 'h-52',
   externalCenter,
   onPinResolved,
@@ -49,6 +49,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
   const geocodeSeqRef = useRef(0);
   const sourceModeRef = useRef<'gps' | 'manual'>('manual');
+  const skipNextMoveEndReverseRef = useRef(false);
   const onPinResolvedRef = useRef(onPinResolved);
   const onCoordsChangeRef = useRef(onCoordsChange);
 
@@ -164,7 +165,9 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
     mapInstanceRef.current = map;
 
     map.on('movestart', () => {
-      setIsDragging(true);
+      if (!skipNextMoveEndReverseRef.current) {
+        setIsDragging(true);
+      }
     });
 
     map.on('move', () => {
@@ -172,11 +175,17 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       const nextLat = Number(center.lat.toFixed(6));
       const nextLng = Number(center.lng.toFixed(6));
       setCoords({ lat: nextLat, lng: nextLng });
-      onCoordsChangeRef.current?.(nextLat, nextLng);
+      if (!skipNextMoveEndReverseRef.current) {
+        onCoordsChangeRef.current?.(nextLat, nextLng);
+      }
     });
 
     map.on('moveend', () => {
       setIsDragging(false);
+      if (skipNextMoveEndReverseRef.current) {
+        skipNextMoveEndReverseRef.current = false;
+        return;
+      }
       const center = map.getCenter();
       const nextLat = Number(center.lat.toFixed(6));
       const nextLng = Number(center.lng.toFixed(6));
@@ -205,8 +214,6 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
 
     if (autoDetectOnMount) {
       void centerOnLiveGPS();
-    } else if (initialLat && initialLng) {
-      void resolveCoordinates(initialLat, initialLng, 'manual');
     }
 
     return () => {
@@ -257,6 +264,11 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   useEffect(() => {
     if (!externalCenter || !mapInstanceRef.current) return;
     sourceModeRef.current = 'manual';
+    skipNextMoveEndReverseRef.current = true;
+    setCoords({
+      lat: Number(externalCenter.lat.toFixed(6)),
+      lng: Number(externalCenter.lng.toFixed(6)),
+    });
     mapInstanceRef.current.setView([externalCenter.lat, externalCenter.lng], 17, {
       animate: true,
     });
@@ -295,7 +307,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
           </div>
         </div>
 
-        {/* Detect My Current Location Button (Top-Left) */}
+        {/* Use Current Location GPS Button (Top-Left) */}
         <button
           type="button"
           onClick={() => void centerOnLiveGPS()}
@@ -304,7 +316,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
         >
           <LocateFixed className={`w-3.5 h-3.5 shrink-0 ${locatingGPS ? 'animate-spin' : ''}`} />
           <span className="whitespace-nowrap">
-            {locatingGPS ? 'Locating GPS...' : 'Detect My Current Location'}
+            {locatingGPS ? 'Locating GPS...' : 'Use Current Location'}
           </span>
         </button>
 
