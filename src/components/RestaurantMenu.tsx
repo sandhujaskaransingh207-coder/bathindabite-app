@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
   Clock,
   MapPin,
   Minus,
@@ -10,6 +11,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
+import { triggerHaptic } from '../lib/haptics';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
   getItemSellingPrice,
@@ -55,6 +57,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [showCategoryPopup, setShowCategoryPopup] = useState(false);
   const [showStickyTitle, setShowStickyTitle] = useState(false);
   const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -66,6 +69,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setShowSearch(false);
     setSearchQuery('');
     setShowCategoryPopup(false);
+    setCollapsedCategories({});
   }, [restaurant.id]);
 
   useEffect(() => {
@@ -150,13 +154,43 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     }));
   }, [filteredItems]);
 
+  const toggleCategory = (title: string) => {
+    triggerHaptic(10);
+    setCollapsedCategories((prev) => ({
+      ...prev,
+      [title]: !prev[title],
+    }));
+  };
+
+  const areAllCollapsed =
+    sections.length > 0 && sections.every((sec) => Boolean(collapsedCategories[sec.title]));
+
+  const toggleAllCategories = () => {
+    triggerHaptic(12);
+    if (areAllCollapsed) {
+      setCollapsedCategories({});
+    } else {
+      const next: Record<string, boolean> = {};
+      sections.forEach((sec) => {
+        next[sec.title] = true;
+      });
+      setCollapsedCategories(next);
+    }
+  };
+
   const scrollToCategory = (title: string) => {
     setShowCategoryPopup(false);
-    const el = sectionRefs.current[title];
-    if (el) {
-      const y = el.getBoundingClientRect().top + window.scrollY - 120;
-      window.scrollTo({ top: y, behavior: 'smooth' });
-    }
+    setCollapsedCategories((prev) => ({
+      ...prev,
+      [title]: false,
+    }));
+    window.setTimeout(() => {
+      const el = sectionRefs.current[title];
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 120;
+        window.scrollTo({ top: y, behavior: 'smooth' });
+      }
+    }, 30);
   };
 
   return (
@@ -386,36 +420,82 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
             </button>
           </div>
         ) : (
-          sections.map((section) => (
-            <div
-              key={section.title}
-              ref={(el) => {
-                sectionRefs.current[section.title] = el;
-              }}
-              className="bg-white px-4 py-4 shadow-xs"
-            >
-              <h2 className="font-display text-base font-extrabold text-[#1C1C1C] mb-3">
-                {section.title}{' '}
-                <span className="text-xs font-semibold text-neutral-400 tabular-nums">
-                  ({section.items.length})
+          <>
+            {sections.length > 1 && (
+              <div className="bg-white px-4 py-2.5 shadow-xs flex items-center justify-between border-b border-neutral-100">
+                <span className="text-xs font-semibold text-neutral-500 tabular-nums">
+                  {sections.length} categories · {filteredItems.length} items
                 </span>
-              </h2>
+                <button
+                  type="button"
+                  onClick={toggleAllCategories}
+                  className="text-xs font-extrabold text-[#E23744] hover:underline py-1 px-1.5 rounded-lg active:scale-95 transition-transform"
+                >
+                  {areAllCollapsed ? 'Expand All' : 'Collapse All'}
+                </button>
+              </div>
+            )}
 
-              <div className="divide-y divide-neutral-100">
-                {section.items.map((item) => {
-                  const qty = getQty(item.id);
-                  const isExpanded = Boolean(expandedDescriptions[item.id]);
-                  const isAvailable = item.is_available !== false && item.in_stock !== false;
-                  const canOrder = restaurant.is_open && isAvailable;
-                  const sellingPrice = getItemSellingPrice(item);
-                  const { otherMin } = getMenuItemPriceMetrics(item);
-                  const dishImage = item.image || item.image_url;
+            {sections.map((section) => {
+              const isCategoryExpanded = !collapsedCategories[section.title];
+              const contentId = `menu-category-${section.title
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')}`;
 
-                  return (
-                    <div
-                      key={`${section.title}-${item.id}`}
-                      className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4"
-                    >
+              return (
+                <div
+                  key={section.title}
+                  ref={(el) => {
+                    sectionRefs.current[section.title] = el;
+                  }}
+                  className="bg-white px-4 py-3.5 shadow-xs"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isCategoryExpanded}
+                    aria-controls={contentId}
+                    onClick={() => toggleCategory(section.title)}
+                    className="w-full min-h-[36px] flex items-center justify-between gap-3 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E23744]/40 rounded-lg active:opacity-80 transition-opacity"
+                  >
+                    <h2 className="font-display text-base font-extrabold text-[#1C1C1C] flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{section.title}</span>
+                      <span className="text-xs font-semibold text-neutral-400 tabular-nums shrink-0">
+                        ({section.items.length})
+                      </span>
+                    </h2>
+                    <span className="w-7 h-7 rounded-full bg-neutral-100/80 group-hover:bg-neutral-200/70 flex items-center justify-center shrink-0 transition-colors">
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#1C1C1C] transition-transform duration-200 ease-out ${
+                          isCategoryExpanded ? 'rotate-180' : 'rotate-0'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  <div
+                    id={contentId}
+                    className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
+                      isCategoryExpanded
+                        ? 'grid-rows-[1fr] opacity-100 mt-3'
+                        : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="divide-y divide-neutral-100">
+                        {section.items.map((item) => {
+                          const qty = getQty(item.id);
+                          const isExpanded = Boolean(expandedDescriptions[item.id]);
+                          const isAvailable = item.is_available !== false && item.in_stock !== false;
+                          const canOrder = restaurant.is_open && isAvailable;
+                          const sellingPrice = getItemSellingPrice(item);
+                          const { otherMin } = getMenuItemPriceMetrics(item);
+                          const dishImage = item.image || item.image_url;
+
+                          return (
+                            <div
+                              key={`${section.title}-${item.id}`}
+                              className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4"
+                            >
                       {/* Left Dish Details */}
                       <div className="min-w-0 flex-1 space-y-1">
                         <VegBadge isVeg={item.is_veg} />
@@ -530,9 +610,13 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                     </div>
                   );
                 })}
-              </div>
-            </div>
-          ))
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </>
         )}
       </div>
 
