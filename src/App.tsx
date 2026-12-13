@@ -581,7 +581,7 @@ export default function App() {
               />
             )}
 
-            {/* Scroll-Direction Smart Floating View Cart Bar */}
+            {/* Scroll-Direction Smart Floating Dark Bottom Cart Pill */}
             {cartItemCount > 0 && !showCartSheet && (
               <div
                 className={`fixed left-3 right-3 bottom-[72px] z-40 mx-auto max-w-[424px] transition-all duration-200 ease-out ${
@@ -593,18 +593,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={openCartSheet}
-                  className="w-full min-h-[52px] rounded-xl bg-[#E23744] text-white px-4 py-3 shadow-lg shadow-[#E23744]/30 flex items-center justify-between active:scale-95 transition-transform"
+                  className="w-full min-h-[52px] rounded-2xl bg-[#1C1C1C] text-white px-4 py-3 shadow-xl shadow-black/25 border border-white/10 flex items-center justify-between active:scale-[0.98] transition-transform"
                 >
-                  <div className="flex items-center gap-2 text-sm font-extrabold tabular-nums">
+                  <div className="flex items-center gap-2 text-xs font-extrabold tracking-wide uppercase tabular-nums">
                     <span>
-                      {cartItemCount} {cartItemCount === 1 ? 'Item' : 'Items'}
+                      {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
                     </span>
-                    <span className="text-white/60">|</span>
-                    <span>₹{cartItemTotal}</span>
+                    <span className="text-white/40">|</span>
+                    <span className="text-sm font-extrabold">₹{cartItemTotal}</span>
                   </div>
-                  <div className="flex items-center gap-1 text-sm font-extrabold">
+                  <div className="flex items-center gap-1 text-sm font-extrabold text-[#22C55E]">
                     <span>View Cart</span>
-                    <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                    <ChevronRight className="w-4 h-4 stroke-[2.75]" />
                   </div>
                 </button>
               </div>

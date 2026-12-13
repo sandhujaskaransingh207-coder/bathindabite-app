@@ -499,17 +499,39 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
             ? row.description.trim()
             : '';
 
+        const rawLogo =
+          typeof row.logo_url === 'string' && row.logo_url.trim()
+            ? row.logo_url.trim()
+            : typeof row.logo === 'string' && row.logo.trim()
+              ? row.logo.trim()
+              : '';
+        const offerTextStr =
+          typeof row.offer_text === 'string' && row.offer_text.trim()
+            ? row.offer_text.trim()
+            : typeof row.offer === 'string' && row.offer.trim()
+              ? row.offer.trim()
+              : '';
+        const ratingCountVal =
+          row.rating_count !== undefined && row.rating_count !== null && String(row.rating_count).trim() !== ''
+            ? (row.rating_count as string | number)
+            : row.reviews_count !== undefined && row.reviews_count !== null && String(row.reviews_count).trim() !== ''
+              ? (row.reviews_count as string | number)
+              : null;
+
         return {
           id: String(row.id),
           name: String(row.name || 'Bathinda Kitchen'),
-          locality: String(row.locality || row.address || 'Bathinda'),
+          locality: String(row.locality || row.area || row.address || 'Bathinda'),
           cuisines: cuisinesList,
           category: categoryStr || undefined,
           tags: tagsList.length > 0 ? tagsList : undefined,
           description: descriptionStr || undefined,
           image_url: rawImage,
+          logo_url: rawLogo || null,
+          offer_text: offerTextStr || null,
           is_open: isOpen,
           rating: Number(row.rating) || 4.2,
+          rating_count: ratingCountVal,
           delivery_time: timeStr,
           min_order: Number(row.min_order) || 99,
           is_pure_veg: isPureVeg,

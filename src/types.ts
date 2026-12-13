@@ -34,11 +34,14 @@ export interface Restaurant {
   image_url: string;
   is_open: boolean;
   rating: number;
+  rating_count?: string | number | null;
   delivery_time: string;
   min_order: number;
   is_pure_veg: boolean;
   starting_price: number;
   delivery_minutes_max: number;
+  logo_url?: string | null;
+  offer_text?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   paired_grocery_store_id?: string | null;
