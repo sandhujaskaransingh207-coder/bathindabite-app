@@ -154,6 +154,40 @@ export default function App() {
     });
   }, [menuCache]);
 
+  // Keep in-memory menuCache order_count in sync immediately after orders complete
+  useEffect(() => {
+    const handleMenuCountsUpdated = (event: Event) => {
+      const customEvent = event as CustomEvent<{ deltas?: Record<string, number> }>;
+      const deltas = customEvent.detail?.deltas;
+      if (!deltas || Object.keys(deltas).length === 0) return;
+
+      setMenuCache((prev) => {
+        let anyChanged = false;
+        const next: Record<string, MenuItem[]> = {};
+        for (const [restId, list] of Object.entries(prev)) {
+          let listChanged = false;
+          const updatedList = list.map((item) => {
+            const delta = deltas[item.id];
+            if (!delta) return item;
+            listChanged = true;
+            anyChanged = true;
+            return {
+              ...item,
+              order_count: (item.order_count ?? 0) + delta,
+            };
+          });
+          next[restId] = listChanged ? updatedList : list;
+        }
+        return anyChanged ? next : prev;
+      });
+    };
+
+    window.addEventListener('bathindabite-menu-counts-updated', handleMenuCountsUpdated);
+    return () => {
+      window.removeEventListener('bathindabite-menu-counts-updated', handleMenuCountsUpdated);
+    };
+  }, []);
+
   // Load menu items on-demand only AFTER a user taps on a specific restaurant card
   const handleSelectRestaurant = useCallback(
     (rest: Restaurant) => {

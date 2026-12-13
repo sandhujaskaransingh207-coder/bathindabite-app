@@ -78,6 +78,7 @@ export interface MenuItem {
   is_available?: boolean;
   in_stock: boolean;
   is_recommended?: boolean;
+  order_count?: number;
 }
 
 export interface CartItem {

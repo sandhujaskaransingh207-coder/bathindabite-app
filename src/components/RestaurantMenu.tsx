@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ChevronDown,
   Clock,
+  Flame,
   MapPin,
   Minus,
   Plus,
@@ -34,6 +35,7 @@ interface RestaurantMenuProps {
   onDecrementItem: (itemId: string) => void;
 }
 
+const RECOMMENDED_SECTION_TITLE = '⭐ Recommended & Bestsellers';
 const CATEGORY_ORDER = ['Recommended', 'Starters', 'Main Course', 'Breads', 'Beverages'];
 
 export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
@@ -57,7 +59,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [showCategoryPopup, setShowCategoryPopup] = useState(false);
   const [showStickyTitle, setShowStickyTitle] = useState(false);
   const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
-  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -69,7 +71,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setShowSearch(false);
     setSearchQuery('');
     setShowCategoryPopup(false);
-    setCollapsedCategories({});
+    setOpenCategories({});
   }, [restaurant.id]);
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     cart.find((c) => c.item.id === itemId)?.quantity || 0;
 
   const hasAnyRecommended = useMemo(
-    () => items.some((item) => Boolean(item.is_recommended)),
+    () => items.some((item) => Boolean(item.is_recommended) || (item.order_count ?? 0) > 0),
     [items]
   );
 
@@ -95,7 +97,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
         if (typeof item.rating === 'number') {
           if (item.rating < 4.0) return false;
         } else if (hasAnyRecommended) {
-          if (!item.is_recommended) return false;
+          if (!item.is_recommended && (item.order_count ?? 0) <= 0) return false;
         } else if (restaurant.rating < 4.0) {
           return false;
         }
@@ -126,12 +128,28 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   ]);
 
   const sections = useMemo(() => {
-    const map = new Map<string, MenuItem[]>();
-    const recommended = filteredItems.filter((i) => i.is_recommended);
-    if (recommended.length > 0) {
-      map.set('Recommended', recommended);
+    const result: { title: string; items: MenuItem[] }[] = [];
+
+    const topBestsellers = filteredItems
+      .filter((item) => Boolean(item.is_recommended) || (item.order_count ?? 0) > 0)
+      .sort((a, b) => {
+        const countDiff = (b.order_count ?? 0) - (a.order_count ?? 0);
+        if (countDiff !== 0) return countDiff;
+        if (Boolean(a.is_recommended) !== Boolean(b.is_recommended)) {
+          return a.is_recommended ? -1 : 1;
+        }
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 10);
+
+    if (topBestsellers.length > 0) {
+      result.push({
+        title: RECOMMENDED_SECTION_TITLE,
+        items: topBestsellers,
+      });
     }
 
+    const map = new Map<string, MenuItem[]>();
     filteredItems.forEach((item) => {
       const cat = item.category || 'Main Course';
       const existing = map.get(cat) || [];
@@ -148,41 +166,58 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       return ia - ib;
     });
 
-    return orderedKeys.map((title) => ({
-      title,
-      items: map.get(title) || [],
-    }));
+    orderedKeys.forEach((title) => {
+      result.push({
+        title,
+        items: map.get(title) || [],
+      });
+    });
+
+    return result;
   }, [filteredItems]);
+
+  // Automatically register any dynamic categories loaded from Supabase as open (true) by default
+  useEffect(() => {
+    if (sections.length === 0) return;
+    setOpenCategories((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const sec of sections) {
+        if (next[sec.title] === undefined) {
+          next[sec.title] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [sections]);
 
   const toggleCategory = (title: string) => {
     triggerHaptic(10);
-    setCollapsedCategories((prev) => ({
+    setOpenCategories((prev) => ({
       ...prev,
-      [title]: !prev[title],
+      [title]: !(prev[title] !== false),
     }));
   };
 
   const areAllCollapsed =
-    sections.length > 0 && sections.every((sec) => Boolean(collapsedCategories[sec.title]));
+    sections.length > 0 && sections.every((sec) => openCategories[sec.title] === false);
 
   const toggleAllCategories = () => {
     triggerHaptic(12);
-    if (areAllCollapsed) {
-      setCollapsedCategories({});
-    } else {
-      const next: Record<string, boolean> = {};
-      sections.forEach((sec) => {
-        next[sec.title] = true;
-      });
-      setCollapsedCategories(next);
-    }
+    const nextOpen = areAllCollapsed;
+    const next: Record<string, boolean> = {};
+    sections.forEach((sec) => {
+      next[sec.title] = nextOpen;
+    });
+    setOpenCategories(next);
   };
 
   const scrollToCategory = (title: string) => {
     setShowCategoryPopup(false);
-    setCollapsedCategories((prev) => ({
+    setOpenCategories((prev) => ({
       ...prev,
-      [title]: false,
+      [title]: true,
     }));
     window.setTimeout(() => {
       const el = sectionRefs.current[title];
@@ -436,56 +471,56 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               </div>
             )}
 
-            {sections.map((section) => {
-              const isCategoryExpanded = !collapsedCategories[section.title];
-              const contentId = `menu-category-${section.title
-                .toLowerCase()
-                .replace(/[^a-z0-9]+/g, '-')}`;
+            <div className="bg-white divide-y-[8px] divide-[#F0F1F4]">
+              {sections.map((section) => {
+                const isCategoryOpen = openCategories[section.title] !== false;
+                const contentId = `menu-category-${section.title
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')}`;
 
-              return (
-                <div
-                  key={section.title}
-                  ref={(el) => {
-                    sectionRefs.current[section.title] = el;
-                  }}
-                  className="bg-white px-4 py-3.5 shadow-xs"
-                >
-                  <button
-                    type="button"
-                    aria-expanded={isCategoryExpanded}
-                    aria-controls={contentId}
-                    onClick={() => toggleCategory(section.title)}
-                    className="w-full min-h-[36px] flex items-center justify-between gap-3 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E23744]/40 rounded-lg active:opacity-80 transition-opacity"
+                return (
+                  <section
+                    key={section.title}
+                    ref={(el) => {
+                      sectionRefs.current[section.title] = el as HTMLDivElement | null;
+                    }}
+                    className="bg-white px-4 py-4"
                   >
-                    <h2 className="font-display text-base font-extrabold text-[#1C1C1C] flex items-center gap-1.5 min-w-0">
-                      <span className="truncate">{section.title}</span>
-                      <span className="text-xs font-semibold text-neutral-400 tabular-nums shrink-0">
-                        ({section.items.length})
-                      </span>
-                    </h2>
-                    <span className="w-7 h-7 rounded-full bg-neutral-100/80 group-hover:bg-neutral-200/70 flex items-center justify-center shrink-0 transition-colors">
+                    <button
+                      type="button"
+                      aria-expanded={isCategoryOpen}
+                      aria-controls={contentId}
+                      onClick={() => toggleCategory(section.title)}
+                      className="w-full min-h-[36px] flex items-center justify-between gap-3 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E23744]/40 rounded-lg active:opacity-80 transition-opacity"
+                    >
+                      <h2 className="font-display text-base font-extrabold text-[#1C1C1C] flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">{section.title}</span>
+                        <span className="font-bold text-[#1C1C1C] tabular-nums shrink-0">
+                          ({section.items.length})
+                        </span>
+                      </h2>
                       <ChevronDown
-                        className={`w-4 h-4 text-[#1C1C1C] transition-transform duration-200 ease-out ${
-                          isCategoryExpanded ? 'rotate-180' : 'rotate-0'
+                        aria-hidden="true"
+                        className={`w-5 h-5 text-[#1C1C1C] shrink-0 transition-transform duration-200 ease-out ${
+                          isCategoryOpen ? 'rotate-180' : 'rotate-0'
                         }`}
                       />
-                    </span>
-                  </button>
+                    </button>
 
-                  <div
-                    id={contentId}
-                    className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
-                      isCategoryExpanded
-                        ? 'grid-rows-[1fr] opacity-100 mt-3'
-                        : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
-                    }`}
-                  >
-                    <div className="overflow-hidden">
-                      <div className="divide-y divide-neutral-100">
-                        {section.items.map((item) => {
-                          const qty = getQty(item.id);
-                          const isExpanded = Boolean(expandedDescriptions[item.id]);
-                          const isAvailable = item.is_available !== false && item.in_stock !== false;
+                    <div
+                      id={contentId}
+                      className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
+                        isCategoryOpen
+                          ? 'grid-rows-[1fr] opacity-100 mt-3'
+                          : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="divide-y divide-neutral-100 border-t border-neutral-100 pt-2">
+                          {section.items.map((item) => {
+                            const qty = getQty(item.id);
+                            const isExpanded = Boolean(expandedDescriptions[item.id]);
+                            const isAvailable = item.is_available !== false && item.in_stock !== false;
                           const canOrder = restaurant.is_open && isAvailable;
                           const sellingPrice = getItemSellingPrice(item);
                           const { otherMin } = getMenuItemPriceMetrics(item);
@@ -498,7 +533,15 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                             >
                       {/* Left Dish Details */}
                       <div className="min-w-0 flex-1 space-y-1">
-                        <VegBadge isVeg={item.is_veg} />
+                        <div className="flex items-center gap-2">
+                          <VegBadge isVeg={item.is_veg} />
+                          {section.title === RECOMMENDED_SECTION_TITLE && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-gradient-to-r from-[#FF6B35] to-[#E23744] text-white text-[10px] font-extrabold tracking-wide uppercase">
+                              <Flame className="w-2.5 h-2.5 fill-current" />
+                              Bestseller
+                            </span>
+                          )}
+                        </div>
                         <h3 className="font-display text-sm font-bold text-[#1C1C1C] leading-snug pt-0.5">
                           {item.name}
                         </h3>
@@ -610,12 +653,13 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                     </div>
                   );
                 })}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
+                  </section>
+                );
+              })}
+            </div>
           </>
         )}
       </div>

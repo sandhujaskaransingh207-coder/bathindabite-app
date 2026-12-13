@@ -31,7 +31,27 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
 const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
+const LOCAL_ITEM_ORDER_COUNTS_KEY = 'bathindabite_local_item_order_counts_v1';
 const MOCK_RESTAURANT_IDS = new Set(SAMPLE_RESTAURANTS.map((r) => r.id));
+
+function readLocalItemOrderCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LOCAL_ITEM_ORDER_COUNTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalItemOrderCounts(counts: Record<string, number>): void {
+  try {
+    localStorage.setItem(LOCAL_ITEM_ORDER_COUNTS_KEY, JSON.stringify(counts));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getCachedRestaurants(): Restaurant[] {
   try {
@@ -613,28 +633,61 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
     is_available: isAvailable,
     in_stock: isAvailable,
     is_recommended: Boolean(row.is_recommended),
+    order_count:
+      row.order_count != null && Number.isFinite(Number(row.order_count))
+        ? Math.max(0, Math.floor(Number(row.order_count)))
+        : 0,
   };
 }
 
-const MENU_ITEM_SELECT_COLUMNS =
+const BASE_MENU_ITEM_SELECT_COLUMNS =
   'id, restaurant_id, name, description, price, discount_price, image, is_available, is_veg, category';
+
+const MENU_ITEM_SELECT_COLUMNS =
+  `${BASE_MENU_ITEM_SELECT_COLUMNS}, is_recommended, order_count`;
+
+function isMissingMenuItemColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  if (error.code === '42703' || error.code === 'PGRST204') return true;
+  return (
+    msg.includes('column') &&
+    (msg.includes('order_count') || msg.includes('is_recommended'))
+  );
+}
 
 export async function fetchMenuItemsByRestaurant(
   restaurantId: string
 ): Promise<{ items: MenuItem[]; error: string | null }> {
   if (!restaurantId) return { items: [], error: null };
   if (!supabase) {
+    const localCounts = readLocalItemOrderCounts();
     return {
-      items: SAMPLE_MENU_ITEMS.filter((m) => m.restaurant_id === restaurantId),
+      items: SAMPLE_MENU_ITEMS.filter((m) => m.restaurant_id === restaurantId).map((m) => ({
+        ...m,
+        order_count: (m.order_count ?? 0) + (localCounts[m.id] ?? 0),
+      })),
       error: null,
     };
   }
 
   try {
-    const { data, error } = await supabase
+    const initial = await supabase
       .from('menu_items')
       .select(MENU_ITEM_SELECT_COLUMNS)
       .eq('restaurant_id', restaurantId);
+
+    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
+    let error = initial.error;
+
+    if (error && isMissingMenuItemColumnError(error)) {
+      const retry = await supabase
+        .from('menu_items')
+        .select(BASE_MENU_ITEM_SELECT_COLUMNS)
+        .eq('restaurant_id', restaurantId);
+      rows = (retry.data as Record<string, unknown>[] | null) ?? null;
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Supabase menu_items query error:', error, { restaurantId });
@@ -644,12 +697,12 @@ export async function fetchMenuItemsByRestaurant(
       };
     }
 
-    if (!data || data.length === 0) {
+    if (!rows || rows.length === 0) {
       return { items: [], error: null };
     }
 
     return {
-      items: data.map((row) => mapMenuItemRow(row as Record<string, unknown>)),
+      items: rows.map((row) => mapMenuItemRow(row)),
       error: null,
     };
   } catch (err) {
@@ -696,15 +749,32 @@ export async function searchLiveMenuItems(
 
     if (error) {
       console.error('Supabase live search query error:', error, { query: trimmed });
-      // Fallback if FK join isn't configured in PostgREST schema cache
-      if (error.code === 'PGRST200' || String(error.message || '').includes('relationship')) {
+      // Fallback if FK join or optional popularity columns aren't available in schema
+      const needsRelFallback =
+        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
+      const needsColFallback = isMissingMenuItemColumnError(error);
+      if (needsRelFallback || needsColFallback) {
+        const retryCols = needsColFallback
+          ? needsRelFallback
+            ? BASE_MENU_ITEM_SELECT_COLUMNS
+            : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+          : MENU_ITEM_SELECT_COLUMNS;
         const retry = await supabase
           .from('menu_items')
-          .select(MENU_ITEM_SELECT_COLUMNS)
+          .select(retryCols)
           .ilike('name', `%${trimmed}%`)
           .limit(25);
         rows = (retry.data as Record<string, unknown>[] | null) ?? null;
         error = retry.error;
+        if (error && isMissingMenuItemColumnError(error)) {
+          const baseRetry = await supabase
+            .from('menu_items')
+            .select(BASE_MENU_ITEM_SELECT_COLUMNS)
+            .ilike('name', `%${trimmed}%`)
+            .limit(25);
+          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
+          error = baseRetry.error;
+        }
         if (error) {
           console.error('Supabase live search fallback query error:', error, { query: trimmed });
         }
@@ -797,10 +867,27 @@ export async function fetchMenuItemsByCategory(
         categoryId: trimmed,
         mode,
       });
-      if (error.code === 'PGRST200' || String(error.message || '').includes('relationship')) {
-        const retry = await queryByColumns(MENU_ITEM_SELECT_COLUMNS, mode, restIdsArray);
+      const needsRelFallback =
+        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
+      const needsColFallback = isMissingMenuItemColumnError(error);
+      if (needsRelFallback || needsColFallback) {
+        const retryCols = needsColFallback
+          ? needsRelFallback
+            ? BASE_MENU_ITEM_SELECT_COLUMNS
+            : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+          : MENU_ITEM_SELECT_COLUMNS;
+        const retry = await queryByColumns(retryCols, mode, restIdsArray);
         rows = (retry.data as Record<string, unknown>[] | null) ?? null;
         error = retry.error;
+        if (error && isMissingMenuItemColumnError(error)) {
+          const baseRetry = await queryByColumns(
+            BASE_MENU_ITEM_SELECT_COLUMNS,
+            mode,
+            restIdsArray
+          );
+          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
+          error = baseRetry.error;
+        }
       }
     }
 
@@ -1005,12 +1092,87 @@ export async function createOrder(
     }
 
     window.dispatchEvent(new CustomEvent('bathindabite-orders-updated'));
+    await incrementMenuItemOrderCounts(normalizedItems);
     return mapOrderRow(data as Record<string, unknown>);
   }
 
   const current = readLocalOrders();
   writeLocalOrders([fallbackOrder, ...current]);
+  await incrementMenuItemOrderCounts(normalizedItems);
   return fallbackOrder;
+}
+
+async function incrementMenuItemOrderCounts(
+  items: Order['items_json']
+): Promise<void> {
+  const qtyByItemId: Record<string, number> = {};
+  for (const item of items) {
+    const id = String(item?.id || '').trim();
+    if (!id) continue;
+    const qty = Math.max(1, Math.floor(Number(item.quantity ?? item.qty ?? 1) || 1));
+    qtyByItemId[id] = (qtyByItemId[id] || 0) + qty;
+  }
+
+  const itemIds = Object.keys(qtyByItemId);
+  if (itemIds.length === 0) return;
+
+  window.dispatchEvent(
+    new CustomEvent('bathindabite-menu-counts-updated', {
+      detail: { deltas: qtyByItemId },
+    })
+  );
+
+  if (!supabase) {
+    const localCounts = readLocalItemOrderCounts();
+    for (const id of itemIds) {
+      localCounts[id] = (localCounts[id] || 0) + qtyByItemId[id];
+    }
+    writeLocalItemOrderCounts(localCounts);
+    return;
+  }
+
+  const client = supabase;
+  try {
+    const { data, error: selectError } = await client
+      .from('menu_items')
+      .select('id, order_count')
+      .in('id', itemIds);
+
+    if (selectError) {
+      console.error('Failed to fetch menu_items order_count for increment:', selectError);
+      return;
+    }
+
+    const currentCountById = new Map<string, number>();
+    for (const row of data || []) {
+      const r = row as { id?: unknown; order_count?: unknown };
+      if (r.id != null) {
+        const current = Number.isFinite(Number(r.order_count))
+          ? Math.max(0, Math.floor(Number(r.order_count)))
+          : 0;
+        currentCountById.set(String(r.id), current);
+      }
+    }
+
+    await Promise.all(
+      itemIds.map(async (itemId) => {
+        if (!currentCountById.has(itemId)) return;
+        const nextCount = (currentCountById.get(itemId) || 0) + qtyByItemId[itemId];
+        const { error: updateError } = await client
+          .from('menu_items')
+          .update({ order_count: nextCount })
+          .eq('id', itemId);
+        if (updateError) {
+          console.error('Failed to increment menu_items order_count:', updateError, {
+            itemId,
+            nextCount,
+          });
+        }
+      })
+    );
+  } catch (err) {
+    console.error('Unexpected error incrementing menu_items order_count:', err);
+  }
 }
 
 export async function cancelOrder(orderId: string): Promise<{ ok: boolean; error?: string }> {
