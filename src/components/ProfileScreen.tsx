@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bike,
   Check,
   LocateFixed,
   LogOut,
   MapPin,
   Phone,
   ShieldCheck,
+  Store,
   User,
 } from 'lucide-react';
 import { upsertCustomerProfile } from '../lib/supabase';
-import { CustomerSession, LocationData } from '../types';
+import { CustomerSession, LocationData, PortalMode } from '../types';
 import { PWAInstallButton } from './VegBadge';
 
 interface ProfileScreenProps {
@@ -18,6 +20,7 @@ interface ProfileScreenProps {
   onUpdateSession: (next: CustomerSession) => void;
   onOpenLocationSheet: () => void;
   onLogout: () => void;
+  onSwitchPortal?: (mode: PortalMode) => void;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
@@ -26,6 +29,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onUpdateSession,
   onOpenLocationSheet,
   onLogout,
+  onSwitchPortal,
 }) => {
   const [name, setName] = useState(session.name || 'Bathinda Foodie');
   const [savedAddress, setSavedAddress] = useState(
@@ -165,6 +169,38 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             )}
           </button>
         </form>
+
+        {/* Partner Portals Card */}
+        {onSwitchPortal && (
+          <div className="rounded-2xl bg-white p-4 shadow-xs border border-neutral-200/70 space-y-2.5">
+            <div>
+              <h2 className="font-display text-sm font-extrabold text-[#1C1C1C]">
+                Partner Operations Portals
+              </h2>
+              <p className="text-[11px] text-neutral-500">
+                Manage kitchen readiness, Pickup PIN verification, and rider delivery updates
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onSwitchPortal('restaurant')}
+                className="min-h-[44px] rounded-xl bg-[#111315] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+              >
+                <Store className="w-4 h-4 text-[#FF5200]" />
+                <span>Restaurant Panel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchPortal('rider')}
+                className="min-h-[44px] rounded-xl bg-[#1BA672] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+              >
+                <Bike className="w-4 h-4" />
+                <span>Rider App</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Logout Card */}
         <button

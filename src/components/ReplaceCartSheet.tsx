@@ -5,6 +5,7 @@ interface ReplaceCartSheetProps {
   isOpen: boolean;
   existingRestaurantName: string;
   newRestaurantName: string;
+  pendingItemCount?: number;
   onCancel: () => void;
   onConfirmReplace: () => void;
 }
@@ -13,6 +14,7 @@ export const ReplaceCartSheet: React.FC<ReplaceCartSheetProps> = ({
   isOpen,
   existingRestaurantName,
   newRestaurantName,
+  pendingItemCount = 1,
   onCancel,
   onConfirmReplace,
 }) => {
@@ -34,13 +36,14 @@ export const ReplaceCartSheet: React.FC<ReplaceCartSheetProps> = ({
           </div>
           <div>
             <h3 className="font-display text-lg font-extrabold text-[#1C1C1C]">
-              Replace cart item?
+              Replace cart items?
             </h3>
             <p className="text-sm text-neutral-600 mt-1 leading-relaxed">
-              Your cart contains dishes from{' '}
-              <span className="font-semibold text-[#1C1C1C]">{existingRestaurantName}</span>.
-              Replace them with dishes from{' '}
-              <span className="font-semibold text-[#1C1C1C]">{newRestaurantName}</span>?
+              Replace current cart items from{' '}
+              <span className="font-semibold text-[#1C1C1C]">{existingRestaurantName}</span>{' '}
+              and add{' '}
+              {pendingItemCount > 1 ? `${pendingItemCount} items ` : ''}
+              from <span className="font-semibold text-[#1C1C1C]">{newRestaurantName}</span>?
             </p>
           </div>
         </div>
@@ -51,14 +54,14 @@ export const ReplaceCartSheet: React.FC<ReplaceCartSheetProps> = ({
             onClick={onCancel}
             className="min-h-[48px] rounded-xl border border-neutral-300 text-sm font-bold text-[#1C1C1C] active:scale-[0.98] transition-transform"
           >
-            No, keep cart
+            Cancel
           </button>
           <button
             type="button"
             onClick={onConfirmReplace}
             className="min-h-[48px] rounded-xl bg-[#E23744] text-white text-sm font-bold shadow-md active:scale-[0.98] transition-transform"
           >
-            Replace
+            Replace &amp; Add
           </button>
         </div>
       </div>

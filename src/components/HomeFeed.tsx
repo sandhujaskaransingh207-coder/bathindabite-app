@@ -8,6 +8,7 @@ import {
   Minus,
   Plus,
   ReceiptText,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
@@ -15,16 +16,21 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { MIND_CATEGORIES } from '../data/bathindaData';
+import { DEMO_REORDER_ITEMS, MIND_CATEGORIES } from '../data/bathindaData';
 import {
   menuItemMatchesCategory,
   restaurantMatchesCategory,
 } from '../lib/categoryMatch';
 import { triggerHaptic } from '../lib/haptics';
-import { fetchMenuItemsByCategory } from '../lib/supabase';
-import { CartItem, LocationData, MenuItem, Restaurant } from '../types';
+import {
+  fetchMenuItemsByCategory,
+  fetchMenuItemsByIds,
+  fetchOrdersByPhone,
+} from '../lib/supabase';
+import { CartItem, LocationData, MenuItem, Order, Restaurant } from '../types';
 import { LegalFooter } from './LegalFooter';
 import {
+  getCustomerAppPrice,
   getItemSellingPrice,
   getMenuItemPriceMetrics,
   PriceComparisonLine,
@@ -33,6 +39,7 @@ import { HomePWAInstallBanner, PWAInstallButton, VegBadge } from './VegBadge';
 
 interface HomeFeedProps {
   restaurants: Restaurant[];
+  customerPhone?: string;
   menuItems?: MenuItem[];
   cart?: CartItem[];
   loading?: boolean;
@@ -52,6 +59,7 @@ type FilterKey = 'pure_veg' | 'open_now' | 'rating_4' | 'under_30';
 
 export const HomeFeed: React.FC<HomeFeedProps> = ({
   restaurants,
+  customerPhone = '',
   menuItems = [],
   cart = [],
   loading = false,
@@ -70,6 +78,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   const [categoryDishes, setCategoryDishes] = useState<MenuItem[]>([]);
   const [categoryRestIds, setCategoryRestIds] = useState<Set<string>>(new Set());
   const [loadingCategory, setLoadingCategory] = useState(false);
+  const [pastOrders, setPastOrders] = useState<Order[]>([]);
+  const [liveReorderItemsMap, setLiveReorderItemsMap] = useState<Record<string, MenuItem>>({});
+  const [showDemoReorder, setShowDemoReorder] = useState(false);
   const [activeFilters, setActiveFilters] = useState<Record<FilterKey, boolean>>({
     pure_veg: false,
     open_now: false,
@@ -83,6 +94,55 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   const toggleFilter = (key: FilterKey) => {
     setActiveFilters((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadReorderHistory = async () => {
+      if (!customerPhone) {
+        if (!cancelled) {
+          setPastOrders([]);
+          setLiveReorderItemsMap({});
+        }
+        return;
+      }
+
+      const ordersList = await fetchOrdersByPhone(customerPhone);
+      if (cancelled) return;
+
+      const nonCancelled = ordersList.filter(
+        (o) => String(o.status || '').trim().toLowerCase() !== 'cancelled'
+      );
+      setPastOrders(nonCancelled);
+
+      const itemIds: string[] = [];
+      for (const order of nonCancelled) {
+        const snapshots = Array.isArray(order.items_json) ? order.items_json : [];
+        for (const snap of snapshots) {
+          if (snap?.id) itemIds.push(String(snap.id));
+        }
+      }
+
+      if (itemIds.length > 0) {
+        const liveMap = await fetchMenuItemsByIds(itemIds);
+        if (!cancelled) {
+          setLiveReorderItemsMap(liveMap);
+        }
+      } else {
+        setLiveReorderItemsMap({});
+      }
+    };
+
+    void loadReorderHistory();
+    const handleOrdersUpdated = () => {
+      void loadReorderHistory();
+    };
+    window.addEventListener('bathindabite-orders-updated', handleOrdersUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('bathindabite-orders-updated', handleOrdersUpdated);
+    };
+  }, [customerPhone]);
 
   useEffect(() => {
     if (!selectedCategory) {
@@ -226,14 +286,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
 
       const lowestPrice =
         pool.length > 0
-          ? Math.min(...pool.map((m) => m.price))
+          ? Math.min(...pool.map((m) => getItemSellingPrice(m)))
           : rest.starting_price;
 
       const signatureDish =
         pool.find((m) => m.is_recommended) || pool[0] || null;
 
       const itemsWithOtherPrice = pool.filter(
-        (m) => m.other_app_price && m.other_app_price > m.price
+        (m) => m.other_app_price && m.other_app_price > getItemSellingPrice(m)
       );
 
       let percentLower = 35;
@@ -241,7 +301,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         const avgPct =
           itemsWithOtherPrice.reduce((sum, m) => {
             const other = m.other_app_price!;
-            return sum + ((other - m.price) / other) * 100;
+            const selling = getItemSellingPrice(m);
+            return sum + ((other - selling) / other) * 100;
           }, 0) / itemsWithOtherPrice.length;
         percentLower = Math.max(10, Math.round(avgPct));
       }
@@ -254,6 +315,98 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       };
     });
   }, [restaurants, menuItems]);
+
+  const realReorderEntries = useMemo(() => {
+    const seenIds = new Set<string>();
+    const entries: { item: MenuItem; fallbackRestaurantName: string }[] = [];
+
+    for (const order of pastOrders) {
+      const snapshots = Array.isArray(order.items_json) ? order.items_json : [];
+      for (const snap of snapshots) {
+        const snapId = String(snap?.id || '').trim();
+        if (!snapId || seenIds.has(snapId)) continue;
+        seenIds.add(snapId);
+
+        const liveItem = liveReorderItemsMap[snapId];
+        const fallbackRest = restaurantLookup.get(order.restaurant_id);
+        const itemObj: MenuItem = liveItem
+          ? {
+              ...liveItem,
+              restaurant_name:
+                liveItem.restaurant_name ||
+                fallbackRest?.name ||
+                order.restaurant_name,
+            }
+          : {
+              id: snapId,
+              restaurant_id: order.restaurant_id,
+              restaurant_name: fallbackRest?.name || order.restaurant_name,
+              name: snap.name || 'Ordered Dish',
+              category: 'Recommended',
+              price: Number(snap.price) || 0,
+              app_price: Number(snap.app_price ?? snap.price) || 0,
+              is_veg: Boolean(snap.is_veg),
+              description: '',
+              image_url: fallbackRest?.image_url || '',
+              in_stock: true,
+              is_available: true,
+            };
+
+        entries.push({
+          item: itemObj,
+          fallbackRestaurantName:
+            itemObj.restaurant_name || fallbackRest?.name || order.restaurant_name,
+        });
+
+        if (entries.length >= 12) return entries;
+      }
+    }
+
+    return entries;
+  }, [pastOrders, liveReorderItemsMap, restaurantLookup]);
+
+  const reorderCards = useMemo(() => {
+    const source =
+      realReorderEntries.length > 0
+        ? realReorderEntries
+        : showDemoReorder
+          ? DEMO_REORDER_ITEMS.map((item) => ({
+              item,
+              fallbackRestaurantName: item.restaurant_name || 'Bathinda Kitchen',
+            }))
+          : [];
+
+    return source.map(({ item, fallbackRestaurantName }) => {
+      const rest = restaurantLookup.get(item.restaurant_id);
+      const restaurantName = rest?.name || item.restaurant_name || fallbackRestaurantName;
+      const isOutOfStock = item.is_available === false || item.in_stock === false;
+      const isRestaurantClosed = Boolean(rest && !rest.is_open);
+      const appPrice = getCustomerAppPrice(item);
+      const sellingPrice = getItemSellingPrice(item);
+
+      const comparePrice =
+        item.discount_price != null &&
+        Number(item.discount_price) > 0 &&
+        Number(item.discount_price) < appPrice
+          ? Math.round(appPrice)
+          : typeof item.other_app_price === 'number' && item.other_app_price > sellingPrice
+            ? Math.round(item.other_app_price)
+            : null;
+
+      return {
+        item: {
+          ...item,
+          restaurant_name: restaurantName,
+        },
+        restaurant: rest,
+        restaurantName,
+        isOutOfStock,
+        isRestaurantClosed,
+        sellingPrice,
+        comparePrice,
+      };
+    });
+  }, [realReorderEntries, showDemoReorder, restaurantLookup]);
 
   return (
     <div className="pb-32 max-w-md mx-auto w-full">
@@ -400,6 +553,159 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           })}
         </div>
       </section>
+
+      {/* Order Again Horizontal Strip (shown when customer has past orders, or demo preview toggled) */}
+      {reorderCards.length > 0 ? (
+        <section className="pt-5 pb-1" aria-label="Order Again">
+          <div className="px-4 mb-2.5 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#1C1C1C] flex items-center gap-1.5">
+                <RotateCcw className="w-4 h-4 text-[#E23744]" />
+                <span>Order Again</span>
+              </h2>
+              <p className="text-[11px] text-neutral-500">
+                1-tap reorder at live Bathinda menu prices
+              </p>
+            </div>
+            {realReorderEntries.length === 0 && showDemoReorder && (
+              <button
+                type="button"
+                onClick={() => setShowDemoReorder(false)}
+                className="text-[11px] font-bold text-neutral-500 hover:text-[#1C1C1C] px-2.5 py-1 rounded-lg bg-white border border-neutral-200 shrink-0"
+              >
+                Hide preview
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
+            {reorderCards.map((card) => {
+              const qty = getCartQty(card.item.id);
+              const disabled = card.isOutOfStock || card.isRestaurantClosed;
+              const dishImg = card.item.image || card.item.image_url;
+
+              return (
+                <div
+                  key={`reorder-${card.item.id}`}
+                  className="snap-start shrink-0 w-[232px] rounded-2xl bg-white border border-neutral-200/80 shadow-xs p-3 flex flex-col justify-between gap-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (card.restaurant) {
+                        onSelectRestaurant(card.restaurant);
+                      }
+                    }}
+                    className="flex items-start justify-between gap-2.5 text-left w-full group"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-[11px] font-bold text-neutral-500 truncate">
+                        {card.restaurantName}
+                      </p>
+                      <div className="flex items-start gap-1.5">
+                        <div className="pt-0.5 shrink-0">
+                          <VegBadge isVeg={card.item.is_veg} size="sm" />
+                        </div>
+                        <h3 className="text-[13px] font-extrabold text-[#1C1C1C] line-clamp-2 leading-snug group-hover:text-[#E23744] transition-colors">
+                          {card.item.name}
+                        </h3>
+                      </div>
+                    </div>
+
+                    <div className="w-14 h-14 rounded-xl bg-neutral-100 overflow-hidden shrink-0 border border-neutral-200/60">
+                      {dishImg ? (
+                        <img
+                          src={dishImg}
+                          alt={card.item.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full object-cover ${
+                            card.isOutOfStock ? 'grayscale opacity-60' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-neutral-400">
+                          <Utensils className="w-5 h-5" />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100">
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-sm font-extrabold text-[#1C1C1C] tabular-nums">
+                        ₹{card.sellingPrice}
+                      </span>
+                      {card.comparePrice !== null && (
+                        <span className="text-[11px] font-medium text-neutral-400 line-through tabular-nums">
+                          ₹{card.comparePrice}
+                        </span>
+                      )}
+                    </div>
+
+                    {disabled ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="px-2.5 py-1.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-400 text-[11px] font-bold cursor-not-allowed shrink-0"
+                      >
+                        {card.isOutOfStock ? 'Out of stock' : 'Closed'}
+                      </button>
+                    ) : qty > 0 ? (
+                      <div className="inline-flex items-center rounded-xl border border-[#1BA672]/40 bg-[#1BA672]/5 overflow-hidden shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onDecrementItem?.(card.item.id)}
+                          aria-label={`Decrease quantity of ${card.item.name}`}
+                          className="w-7 h-7 flex items-center justify-center text-[#1BA672] active:bg-[#1BA672]/15"
+                        >
+                          <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        </button>
+                        <span className="px-1.5 text-xs font-extrabold text-[#1BA672] tabular-nums">
+                          {qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onAddItem?.(card.item)}
+                          aria-label={`Increase quantity of ${card.item.name}`}
+                          className="w-7 h-7 flex items-center justify-center text-[#1BA672] active:bg-[#1BA672]/15"
+                        >
+                          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onAddItem?.(card.item)}
+                        aria-label={`Reorder ${card.item.name}`}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-[#1BA672]/40 text-[#1BA672] hover:bg-[#1BA672]/5 font-display text-xs font-extrabold shadow-xs inline-flex items-center gap-1 active:scale-95 transition-transform shrink-0"
+                      >
+                        <span>Reorder</span>
+                        <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        DEMO_REORDER_ITEMS.length > 0 &&
+        !loading && (
+          <div className="px-4 pt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowDemoReorder(true)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500 hover:text-[#1C1C1C] px-2.5 py-1 rounded-lg bg-white/80 border border-neutral-200/80"
+            >
+              <RotateCcw className="w-3 h-3 text-[#E23744]" />
+              <span>Preview Order Again</span>
+            </button>
+          </div>
+        )
+      )}
 
       {/* BathindaBite vs Other Apps: 30-40% Lower Prices Carousel */}
       {loading && restaurants.length === 0 ? (

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Home, ReceiptText, Search, User } from 'lucide-react';
+import { ChevronRight, Home, ReceiptText, Search, Trash2, User } from 'lucide-react';
 import { HomeFeed } from './components/HomeFeed';
 import { LoginScreen } from './components/LoginScreen';
 import { OrdersScreen } from './components/OrdersScreen';
@@ -33,6 +33,7 @@ import {
   MenuItem,
   Order,
   PendingBufferOrder,
+  PortalMode,
   Restaurant,
 } from './types';
 
@@ -47,6 +48,38 @@ const CartCheckoutSheet = lazy(() =>
     default: m.CartCheckoutSheet,
   }))
 );
+
+const RestaurantPanel = lazy(() =>
+  import('./components/RestaurantPanel').then((m) => ({
+    default: m.RestaurantPanel,
+  }))
+);
+
+const RiderApp = lazy(() =>
+  import('./components/RiderApp').then((m) => ({
+    default: m.RiderApp,
+  }))
+);
+
+const PORTAL_MODE_KEY = 'bathindabite_portal_mode_v1';
+
+function loadInitialPortalMode(): PortalMode {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlPortal = params.get('portal');
+    if (urlPortal === 'restaurant' || urlPortal === 'rider' || urlPortal === 'customer') {
+      localStorage.setItem(PORTAL_MODE_KEY, urlPortal);
+      return urlPortal;
+    }
+    const saved = localStorage.getItem(PORTAL_MODE_KEY);
+    if (saved === 'restaurant' || saved === 'rider' || saved === 'customer') {
+      return saved;
+    }
+  } catch {
+    // ignore URL/storage errors
+  }
+  return 'customer';
+}
 
 const PENDING_BUFFER_KEY = 'bathindabite_pending_buffer_order_v1';
 
@@ -78,6 +111,7 @@ function savePendingBuffer(order: PendingBufferOrder | null) {
 }
 
 export default function App() {
+  const [portalMode, setPortalMode] = useState<PortalMode>(() => loadInitialPortalMode());
   const [session, setSession] = useState<CustomerSession | null>(() => getSavedSession());
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [restaurants, setRestaurants] = useState<Restaurant[]>(() => getCachedRestaurants());
@@ -97,7 +131,10 @@ export default function App() {
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(null);
-  const [pendingReplaceItem, setPendingReplaceItem] = useState<MenuItem | null>(null);
+  const [cartRestaurantName, setCartRestaurantName] = useState<string | null>(null);
+  const [pendingReplaceItems, setPendingReplaceItems] = useState<
+    { item: MenuItem; quantity: number }[] | null
+  >(null);
   const [showCartSheet, setShowCartSheet] = useState(false);
   const [hasOpenedCartSheet, setHasOpenedCartSheet] = useState(false);
   const [activeOrderCount, setActiveOrderCount] = useState(0);
@@ -117,7 +154,6 @@ export default function App() {
   const [confirmedOnlineOrder, setConfirmedOnlineOrder] = useState<Order | null>(null);
   const [showCartBar, setShowCartBar] = useState(true);
   const dispatchLockRef = useRef(false);
-  const lastScrollYRef = useRef(0);
 
   // Homepage: render cached restaurants instantly, then quietly refresh from Supabase in background (never preload menu_items)
   useEffect(() => {
@@ -344,55 +380,36 @@ export default function App() {
     0
   );
 
-  // Track vertical scroll direction to hide View Cart bar while scrolling down and reveal immediately on scroll up
+  // Always keep View Cart bar visible whenever cart has 1 or more items (never hide on scroll down/pause)
   useEffect(() => {
-    lastScrollYRef.current = Math.max(0, window.scrollY);
-    const handleScroll = () => {
-      const currentScrollY = Math.max(0, window.scrollY);
-      const lastScrollY = lastScrollYRef.current;
-
-      if (currentScrollY <= 16) {
-        setShowCartBar(true);
-        lastScrollYRef.current = currentScrollY;
-        return;
-      }
-
-      if (currentScrollY > lastScrollY + 8) {
-        setShowCartBar(false);
-        lastScrollYRef.current = currentScrollY;
-      } else if (currentScrollY < lastScrollY - 3) {
-        setShowCartBar(true);
-        lastScrollYRef.current = currentScrollY;
-      }
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  // Immediately reveal View Cart bar whenever cart items are added/updated or views switch
-  useEffect(() => {
-    if (cartItemCount > 0) {
-      setShowCartBar(true);
-    }
-  }, [cartItemCount, cartItemTotal]);
+    setShowCartBar(cartItemCount > 0);
+  }, [cartItemCount]);
 
   const handleAddItem = (item: MenuItem) => {
-    const itemRestaurant = restaurantMap.get(item.restaurant_id);
+    const itemRestaurant =
+      restaurantMap.get(item.restaurant_id) ||
+      (selectedRestaurant &&
+      (selectedRestaurant.id === item.restaurant_id ||
+        selectedRestaurant.restaurant_id === item.restaurant_id)
+        ? selectedRestaurant
+        : undefined);
     if (itemRestaurant && !itemRestaurant.is_open) return;
     if (item.is_available === false || item.in_stock === false) return;
 
     const itemCanonicalId = itemRestaurant?.id || item.restaurant_id;
+    const itemCanonicalName =
+      itemRestaurant?.name || item.restaurant_name || 'this restaurant';
     const cartCanonicalId = cartRestaurant?.id || cartRestaurantId;
 
     if (cart.length > 0 && cartCanonicalId && cartCanonicalId !== itemCanonicalId) {
-      setPendingReplaceItem(item);
+      setPendingReplaceItems([{ item, quantity: 1 }]);
       return;
     }
 
     triggerHaptic(20);
     setShowCartBar(true);
     setCartRestaurantId(itemCanonicalId);
+    setCartRestaurantName(itemCanonicalName);
     setCart((prev) => {
       const existing = prev.find((c) => c.item.id === item.id);
       if (existing) {
@@ -404,6 +421,61 @@ export default function App() {
     });
   };
 
+  const handleReorderItems = (entries: { item: MenuItem; quantity: number }[]) => {
+    const validEntries = entries.filter((entry) => {
+      const itemRest =
+        restaurantMap.get(entry.item.restaurant_id) ||
+        (selectedRestaurant &&
+        (selectedRestaurant.id === entry.item.restaurant_id ||
+          selectedRestaurant.restaurant_id === entry.item.restaurant_id)
+          ? selectedRestaurant
+          : undefined);
+      if (itemRest && !itemRest.is_open) return false;
+      if (entry.item.is_available === false || entry.item.in_stock === false) return false;
+      return entry.quantity > 0;
+    });
+
+    if (validEntries.length === 0) return;
+
+    const firstItem = validEntries[0].item;
+    const itemRestaurant =
+      restaurantMap.get(firstItem.restaurant_id) ||
+      (selectedRestaurant &&
+      (selectedRestaurant.id === firstItem.restaurant_id ||
+        selectedRestaurant.restaurant_id === firstItem.restaurant_id)
+        ? selectedRestaurant
+        : undefined);
+    const itemCanonicalId = itemRestaurant?.id || firstItem.restaurant_id;
+    const itemCanonicalName =
+      itemRestaurant?.name || firstItem.restaurant_name || 'this restaurant';
+    const cartCanonicalId = cartRestaurant?.id || cartRestaurantId;
+
+    if (cart.length > 0 && cartCanonicalId && cartCanonicalId !== itemCanonicalId) {
+      setPendingReplaceItems(validEntries);
+      return;
+    }
+
+    triggerHaptic(20);
+    setShowCartBar(true);
+    setCartRestaurantId(itemCanonicalId);
+    setCartRestaurantName(itemCanonicalName);
+    setCart((prev) => {
+      const next = [...prev];
+      for (const entry of validEntries) {
+        const idx = next.findIndex((c) => c.item.id === entry.item.id);
+        if (idx >= 0) {
+          next[idx] = {
+            item: entry.item,
+            quantity: next[idx].quantity + entry.quantity,
+          };
+        } else {
+          next.push({ item: entry.item, quantity: entry.quantity });
+        }
+      }
+      return next;
+    });
+  };
+
   const handleDecrementItem = (itemId: string) => {
     setShowCartBar(true);
     setCart((prev) => {
@@ -412,25 +484,51 @@ export default function App() {
         .filter((c) => c.quantity > 0);
       if (next.length === 0) {
         setCartRestaurantId(null);
+        setCartRestaurantName(null);
+      }
+      return next;
+    });
+  };
+
+  const handleRemoveItem = (itemId: string) => {
+    triggerHaptic(15);
+    setCart((prev) => {
+      const next = prev.filter((c) => c.item.id !== itemId);
+      if (next.length === 0) {
+        setCartRestaurantId(null);
+        setCartRestaurantName(null);
+        setShowCartSheet(false);
       }
       return next;
     });
   };
 
   const handleConfirmReplaceCart = () => {
-    if (!pendingReplaceItem) return;
+    if (!pendingReplaceItems || pendingReplaceItems.length === 0) return;
     triggerHaptic(20);
     setShowCartBar(true);
-    const itemRestaurant = restaurantMap.get(pendingReplaceItem.restaurant_id);
-    const canonicalRestId = itemRestaurant?.id || pendingReplaceItem.restaurant_id;
-    setCart([{ item: pendingReplaceItem, quantity: 1 }]);
+    const leadItem = pendingReplaceItems[0].item;
+    const itemRestaurant =
+      restaurantMap.get(leadItem.restaurant_id) ||
+      (selectedRestaurant &&
+      (selectedRestaurant.id === leadItem.restaurant_id ||
+        selectedRestaurant.restaurant_id === leadItem.restaurant_id)
+        ? selectedRestaurant
+        : undefined);
+    const canonicalRestId = itemRestaurant?.id || leadItem.restaurant_id;
+    const canonicalRestName =
+      itemRestaurant?.name || leadItem.restaurant_name || 'this restaurant';
+    setCart(pendingReplaceItems.map((entry) => ({ item: entry.item, quantity: entry.quantity })));
     setCartRestaurantId(canonicalRestId);
-    setPendingReplaceItem(null);
+    setCartRestaurantName(canonicalRestName);
+    setPendingReplaceItems(null);
   };
 
   const handleClearCart = () => {
+    triggerHaptic(15);
     setCart([]);
     setCartRestaurantId(null);
+    setCartRestaurantName(null);
     setShowCartSheet(false);
   };
 
@@ -444,6 +542,7 @@ export default function App() {
     setSession(null);
     setCart([]);
     setCartRestaurantId(null);
+    setCartRestaurantName(null);
     setSelectedRestaurant(null);
     setActiveTab('home');
   };
@@ -469,13 +568,51 @@ export default function App() {
     setShowCartSheet(true);
   }, []);
 
+  const switchPortal = useCallback((mode: PortalMode) => {
+    setPortalMode(mode);
+    try {
+      localStorage.setItem(PORTAL_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const isRestaurantMenuOpen = Boolean(selectedRestaurant);
+
   return (
     <div className="min-h-screen w-full bg-[#E8EAEE]">
       {/* Strictly Mobile-App-Styled Centered Container */}
       <div className="max-w-md mx-auto w-full min-h-screen bg-[#F4F5F7] shadow-2xl relative overflow-x-clip">
         <OfflineIndicator />
 
-        {!session ? (
+        {portalMode === 'restaurant' ? (
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center text-xs font-bold text-neutral-500">
+                Loading Restaurant Panel...
+              </div>
+            }
+          >
+            <RestaurantPanel
+              restaurants={restaurants}
+              onSwitchPortal={switchPortal}
+            />
+          </Suspense>
+        ) : portalMode === 'rider' ? (
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center text-xs font-bold text-neutral-500">
+                Loading Rider App...
+              </div>
+            }
+          >
+            <RiderApp
+              restaurants={restaurants}
+              onSwitchPortal={switchPortal}
+            />
+          </Suspense>
+        ) : !session ? (
           <LoginScreen
             onVerified={(verifiedSession) => {
               saveSessionLocally(verifiedSession);
@@ -495,7 +632,7 @@ export default function App() {
                 onRetry={() => loadMenuForRestaurant(selectedRestaurant, true)}
                 cart={cart}
                 hasCartItems={cartItemCount > 0}
-                isCartBarVisible={cartItemCount > 0 && !showCartSheet && showCartBar}
+                isCartBarVisible={cartItemCount > 0 && !showCartSheet}
                 onBack={() => {
                   setSelectedRestaurant(null);
                   setShowCartBar(true);
@@ -506,6 +643,7 @@ export default function App() {
             ) : activeTab === 'home' ? (
               <HomeFeed
                 restaurants={restaurants}
+                customerPhone={session.phone}
                 cart={cart}
                 loading={loadingRestaurants}
                 location={location}
@@ -570,6 +708,7 @@ export default function App() {
                   setCancelledBufferOrder(null);
                   setActiveTab('home');
                 }}
+                onReorderItems={handleReorderItems}
               />
             ) : (
               <ProfileScreen
@@ -578,92 +717,130 @@ export default function App() {
                 onUpdateSession={setSession}
                 onOpenLocationSheet={openLocationSheet}
                 onLogout={handleLogout}
+                onSwitchPortal={switchPortal}
               />
             )}
 
-            {/* Scroll-Direction Smart Floating Dark Bottom Cart Pill */}
-            {cartItemCount > 0 && !showCartSheet && (
+            {/* Persistent View Cart Bar (pinned cleanly to bottom on Restaurant Menu, floating above tabs elsewhere) */}
+            {cart.length > 0 && !showCartSheet && (
               <div
-                className={`fixed left-3 right-3 bottom-[72px] z-40 mx-auto max-w-[424px] transition-all duration-200 ease-out ${
-                  showCartBar
-                    ? 'translate-y-0 opacity-100 pointer-events-auto'
-                    : 'translate-y-24 opacity-0 pointer-events-none'
-                }`}
+                className={
+                  isRestaurantMenuOpen
+                    ? 'fixed bottom-0 left-0 right-0 z-40 mx-auto max-w-md bg-[#1BA672] text-white shadow-[0_-4px_20px_rgba(0,0,0,0.14)] pb-[env(safe-area-inset-bottom)]'
+                    : `fixed left-3 right-3 bottom-[calc(72px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[424px] transition-all duration-200 ease-out ${
+                        showCartBar
+                          ? 'translate-y-0 opacity-100 pointer-events-auto'
+                          : 'translate-y-24 opacity-0 pointer-events-none'
+                      }`
+                }
               >
-                <button
-                  type="button"
-                  onClick={openCartSheet}
-                  className="w-full min-h-[52px] rounded-2xl bg-[#1C1C1C] text-white px-4 py-3 shadow-xl shadow-black/25 border border-white/10 flex items-center justify-between active:scale-[0.98] transition-transform"
+                <div
+                  className={
+                    isRestaurantMenuOpen
+                      ? 'w-full min-h-[60px] pl-4 pr-2.5 py-2.5 flex items-center justify-between gap-2'
+                      : 'w-full min-h-[54px] rounded-2xl bg-[#1C1C1C] text-white shadow-xl shadow-black/25 border border-white/10 pl-4 pr-2 py-2 flex items-center justify-between gap-2'
+                  }
                 >
-                  <div className="flex items-center gap-2 text-xs font-extrabold tracking-wide uppercase tabular-nums">
-                    <span>
-                      {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
-                    </span>
-                    <span className="text-white/40">|</span>
-                    <span className="text-sm font-extrabold">₹{cartItemTotal}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-sm font-extrabold text-[#22C55E]">
-                    <span>View Cart</span>
-                    <ChevronRight className="w-4 h-4 stroke-[2.75]" />
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={openCartSheet}
+                    className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left active:opacity-90 transition-opacity"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide uppercase tabular-nums">
+                        <span>
+                          {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
+                        </span>
+                        <span className="text-white/50">|</span>
+                        <span className="text-sm font-extrabold">₹{cartItemTotal}</span>
+                      </div>
+                      {(cartRestaurantName || cartRestaurant?.name) && (
+                        <p className="text-[11px] font-medium text-white/85 truncate leading-tight">
+                          From {cartRestaurantName || cartRestaurant?.name}
+                        </p>
+                      )}
+                    </div>
+                    <div
+                      className={`flex items-center gap-0.5 text-sm font-extrabold shrink-0 ${
+                        isRestaurantMenuOpen ? 'text-white' : 'text-[#22C55E]'
+                      }`}
+                    >
+                      <span>View Cart</span>
+                      <ChevronRight className="w-4 h-4 stroke-[2.75]" />
+                    </div>
+                  </button>
+
+                  <div className="w-px h-6 bg-white/20 shrink-0" />
+
+                  <button
+                    type="button"
+                    onClick={handleClearCart}
+                    aria-label="Clear cart"
+                    title="Clear cart"
+                    className="w-9 h-9 rounded-xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/15 active:scale-90 transition-all shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             )}
 
-            {/* Rock-Solid Fixed Bottom Navigation Bar */}
-            <nav
-              aria-label="Primary navigation"
-              className="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
-            >
-              <div className="grid grid-cols-4 items-center h-16 px-2">
-                {(
-                  [
-                    { id: 'home', label: 'Home', icon: Home },
-                    { id: 'search', label: 'Search', icon: Search },
-                    { id: 'orders', label: 'My Orders', icon: ReceiptText },
-                    { id: 'profile', label: 'Profile', icon: User },
-                  ] as const
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const active = !selectedRestaurant && activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(15);
-                        if (tab.id === 'orders') {
-                          setConfirmedOnlineOrder(null);
-                        }
-                        setSelectedRestaurant(null);
-                        setActiveTab(tab.id);
-                        setShowCartBar(true);
-                        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-                      }}
-                      className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-[transform,color] active:scale-95 ${
-                        active ? 'text-[#E23744]' : 'text-neutral-500 hover:text-[#1C1C1C]'
-                      }`}
-                    >
-                      <div className="relative">
-                        <Icon className={`w-5 h-5 ${active ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
-                        {tab.id === 'orders' && activeOrderCount > 0 && (
-                          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E23744] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
-                            {activeOrderCount}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-[11px] tracking-tight ${
-                          active ? 'font-extrabold' : 'font-medium'
+            {/* Rock-Solid Fixed Bottom Navigation Bar (hidden inside Restaurant Menu Page) */}
+            {!isRestaurantMenuOpen && (
+              <nav
+                aria-label="Primary navigation"
+                className="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
+              >
+                <div className="grid grid-cols-4 items-center h-16 px-2">
+                  {(
+                    [
+                      { id: 'home', label: 'Home', icon: Home },
+                      { id: 'search', label: 'Search', icon: Search },
+                      { id: 'orders', label: 'My Orders', icon: ReceiptText },
+                      { id: 'profile', label: 'Profile', icon: User },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = !selectedRestaurant && activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(15);
+                          if (tab.id === 'orders') {
+                            setConfirmedOnlineOrder(null);
+                          }
+                          setSelectedRestaurant(null);
+                          setActiveTab(tab.id);
+                          setShowCartBar(true);
+                          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                        }}
+                        className={`min-h-[44px] flex flex-col items-center justify-center gap-1 relative transition-[transform,color] active:scale-95 ${
+                          active ? 'text-[#E23744]' : 'text-neutral-500 hover:text-[#1C1C1C]'
                         }`}
                       >
-                        {tab.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
+                        <div className="relative">
+                          <Icon className={`w-5 h-5 ${active ? 'stroke-[2.5]' : 'stroke-[1.9]'}`} />
+                          {tab.id === 'orders' && activeOrderCount > 0 && (
+                            <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E23744] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                              {activeOrderCount}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] tracking-tight ${
+                            active ? 'font-extrabold' : 'font-medium'
+                          }`}
+                        >
+                          {tab.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
+            )}
 
             {/* Modals & Bottom Sheets (Lazy-Loaded only when opened) */}
             {(showLocationSheet || hasOpenedLocationSheet) && (
@@ -683,16 +860,29 @@ export default function App() {
             )}
 
             <ReplaceCartSheet
-              isOpen={Boolean(pendingReplaceItem)}
-              existingRestaurantName={cartRestaurant?.name || 'another restaurant'}
+              isOpen={Boolean(pendingReplaceItems && pendingReplaceItems.length > 0)}
+              existingRestaurantName={
+                cartRestaurantName || cartRestaurant?.name || 'another restaurant'
+              }
               newRestaurantName={
-                pendingReplaceItem
-                  ? restaurantMap.get(pendingReplaceItem.restaurant_id)?.name ||
-                    pendingReplaceItem.restaurant_name ||
+                pendingReplaceItems && pendingReplaceItems.length > 0
+                  ? restaurantMap.get(pendingReplaceItems[0].item.restaurant_id)?.name ||
+                    (selectedRestaurant &&
+                    (selectedRestaurant.id === pendingReplaceItems[0].item.restaurant_id ||
+                      selectedRestaurant.restaurant_id ===
+                        pendingReplaceItems[0].item.restaurant_id)
+                      ? selectedRestaurant.name
+                      : undefined) ||
+                    pendingReplaceItems[0].item.restaurant_name ||
                     'this restaurant'
                   : ''
               }
-              onCancel={() => setPendingReplaceItem(null)}
+              pendingItemCount={
+                pendingReplaceItems
+                  ? pendingReplaceItems.reduce((sum, entry) => sum + entry.quantity, 0)
+                  : 1
+              }
+              onCancel={() => setPendingReplaceItems(null)}
               onConfirmReplace={handleConfirmReplaceCart}
             />
 
@@ -711,6 +901,7 @@ export default function App() {
                     if (found) handleAddItem(found.item);
                   }}
                   onDecrementItem={handleDecrementItem}
+                  onRemoveItem={handleRemoveItem}
                   onClearCart={handleClearCart}
                   onStagePendingOrder={(pending, updatedSession) => {
                     setSession(updatedSession);

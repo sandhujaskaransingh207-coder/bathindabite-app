@@ -38,6 +38,7 @@ import { launchRazorpayCheckout } from '../lib/razorpay';
 import {
   createOrder,
   fetchGroceryItems,
+  generatePickupPin,
   upsertCustomerProfile,
 } from '../lib/supabase';
 import {
@@ -70,6 +71,7 @@ interface CartCheckoutSheetProps {
   onLocationUpdated: (loc: LocationData) => void;
   onIncrementItem: (itemId: string) => void;
   onDecrementItem: (itemId: string) => void;
+  onRemoveItem: (itemId: string) => void;
   onClearCart: () => void;
   onStagePendingOrder: (
     pending: PendingBufferOrder,
@@ -101,6 +103,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   onLocationUpdated,
   onIncrementItem,
   onDecrementItem,
+  onRemoveItem,
   onClearCart,
   onStagePendingOrder,
   onOnlineOrderConfirmed,
@@ -331,6 +334,15 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         ...prev,
         [itemId]: nextQty,
       };
+    });
+  };
+
+  const handleRemoveGrocery = (itemId: string) => {
+    triggerHaptic(15);
+    setGroceryQuantities((prev) => {
+      const copy = { ...prev };
+      delete copy[itemId];
+      return copy;
     });
   };
 
@@ -565,13 +577,21 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     try {
       await upsertCustomerProfile(updatedSession);
       const generatedOrderId = `BB-${Date.now().toString().slice(-6)}`;
-      const normalizedCartItems = cart.map((c) => ({
-        id: c.item.id,
-        name: c.item.name,
-        price: getItemSellingPrice(c.item),
-        quantity: c.quantity,
-        is_veg: c.item.is_veg,
-      }));
+      const pickupPin = generatePickupPin();
+      const restaurantAddress = restaurant.locality
+        ? `${restaurant.locality}, Bathinda`
+        : 'Bathinda';
+      const normalizedCartItems = cart.map((c) => {
+        const customerItemPrice = getItemSellingPrice(c.item);
+        return {
+          id: c.item.id,
+          name: c.item.name,
+          price: customerItemPrice,
+          app_price: customerItemPrice,
+          quantity: c.quantity,
+          is_veg: c.item.is_veg,
+        };
+      });
       const hasGroceryAddon = selectedGroceryEntries.length > 0;
       const groceryOrderItems = selectedGroceryEntries.map(({ item, qty }) => ({
         name: item.name,
@@ -593,6 +613,9 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               order_id: generatedOrderId,
               restaurant_id: restaurant.id,
               restaurant_name: restaurant.name,
+              restaurant_address: restaurantAddress,
+              restaurant_lat: restLat,
+              restaurant_lng: restLng,
               customer_name: cleanName,
               customer_phone: session.phone,
               delivery_address: cleanAddress,
@@ -615,6 +638,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               payment_method: 'Online',
               payment_status: 'paid',
               razorpay_payment_id: response.razorpay_payment_id,
+              pickup_pin: pickupPin,
               instructions: instructionsCombined,
             });
           },
@@ -651,6 +675,9 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           order_id: generatedOrderId,
           restaurant_id: restaurant.id,
           restaurant_name: restaurant.name,
+          restaurant_address: restaurantAddress,
+          restaurant_lat: restLat,
+          restaurant_lng: restLng,
           customer_name: cleanName,
           customer_phone: session.phone,
           delivery_address: cleanAddress,
@@ -672,6 +699,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           grand_total: grandTotal,
           payment_method: 'COD',
           payment_status: 'Pending',
+          pickup_pin: pickupPin,
           instructions: instructionsCombined,
         },
       };
@@ -752,13 +780,17 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="h-8 rounded-xl border border-[#E23744]/40 bg-[#E23744]/5 text-[#E23744] flex items-center gap-1.5 px-1.5">
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="h-8 rounded-xl border border-[#E23744]/40 bg-[#E23744]/5 text-[#E23744] flex items-center gap-1 px-1.5">
                     <button
                       type="button"
                       onClick={() => onDecrementItem(item.id)}
                       className="w-6 h-7 flex items-center justify-center"
-                      aria-label="Decrease quantity"
+                      aria-label={
+                        quantity === 1
+                          ? `Remove ${item.name} from cart`
+                          : `Decrease quantity of ${item.name}`
+                      }
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
@@ -769,14 +801,23 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                       type="button"
                       onClick={() => onIncrementItem(item.id)}
                       className="w-6 h-7 flex items-center justify-center"
-                      aria-label="Increase quantity"
+                      aria-label={`Increase quantity of ${item.name}`}
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <span className="text-sm font-bold text-[#1C1C1C] tabular-nums min-w-[48px] text-right">
+                  <span className="text-sm font-bold text-[#1C1C1C] tabular-nums min-w-[44px] text-right">
                     ₹{getItemSellingPrice(item) * quantity}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveItem(item.id)}
+                    aria-label={`Delete ${item.name} from cart`}
+                    title="Remove item"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -844,26 +885,41 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                             Add +
                           </button>
                         ) : (
-                          <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDecrementGrocery(gItem.id)}
+                                className="w-6 h-7 flex items-center justify-center"
+                                aria-label={
+                                  qty === 1
+                                    ? `Remove ${gItem.name}`
+                                    : `Decrease ${gItem.name}`
+                                }
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={limitReached}
+                                onClick={() => handleIncrementGrocery(gItem.id)}
+                                className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
+                                aria-label={`Add one more ${gItem.name}`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => handleDecrementGrocery(gItem.id)}
-                              className="w-6 h-7 flex items-center justify-center"
-                              aria-label={`Remove ${gItem.name}`}
+                              onClick={() => handleRemoveGrocery(gItem.id)}
+                              aria-label={`Delete ${gItem.name} from cart`}
+                              title="Remove item"
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
                             >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={limitReached}
-                              onClick={() => handleIncrementGrocery(gItem.id)}
-                              className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
-                              aria-label={`Add one more ${gItem.name}`}
-                            >
-                              <Plus className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
                         )}

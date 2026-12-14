@@ -1,21 +1,40 @@
 export type AppTab = 'home' | 'search' | 'orders' | 'profile';
 
+export type PortalMode = 'customer' | 'restaurant' | 'rider';
+
 export type OrderStatus =
   | 'Pending'
+  | 'Placed'
   | 'Accepted'
   | 'Preparing'
   | 'Ready_for_Pickup'
+  | 'Handed_Over'
   | 'Picked_Up'
   | 'Out_for_Delivery'
+  | 'Arriving_Nearby'
   | 'Delivered'
   | 'Cancelled'
+  | 'PENDING'
+  | 'PLACED'
+  | 'ACCEPTED'
+  | 'PREPARING'
+  | 'READY_FOR_PICKUP'
+  | 'HANDED_OVER'
+  | 'PICKED_UP'
+  | 'OUT_FOR_DELIVERY'
+  | 'ARRIVING_NEARBY'
+  | 'DELIVERED'
+  | 'CANCELLED'
   | 'pending'
+  | 'placed'
   | 'accepted'
   | 'preparing'
   | 'ready'
   | 'ready_for_pickup'
+  | 'handed_over'
   | 'picked_up'
   | 'out_for_delivery'
+  | 'arriving_nearby'
   | 'delivered'
   | 'completed'
   | 'cancelled';
@@ -70,10 +89,15 @@ export interface MenuItem {
   restaurant_name?: string;
   name: string;
   category: string;
+  /** Internal restaurant base cost only — do not display to customers when app_price is present */
   price: number;
+  /** Customer-facing menu item price */
+  app_price?: number | null;
   discount_price?: number | null;
   other_app_price?: number;
   rating?: number;
+  reviews_count?: number;
+  tags?: string[];
   is_veg: boolean;
   description: string;
   image?: string | null;
@@ -93,6 +117,7 @@ export interface OrderItemSnapshot {
   id: string;
   name: string;
   price: number;
+  app_price?: number | null;
   quantity: number;
   qty?: number;
   is_veg: boolean;
@@ -130,11 +155,20 @@ export interface Order {
   razorpay_payment_id?: string | null;
   status: OrderStatus;
   instructions: string;
+  pickup_pin?: string | null;
+  rider_id?: string | null;
   created_at: string;
+  accepted_at?: string | null;
+  ready_at?: string | null;
+  rider_alerted_at?: string | null;
+  rider_assigned_at?: string | null;
+  handed_over_at?: string | null;
+  delivered_at?: string | null;
   rider_lat?: number | null;
   rider_lng?: number | null;
   rider_name?: string | null;
   rider_phone?: string | null;
+  restaurant_address?: string | null;
   restaurant_lat?: number | null;
   restaurant_lng?: number | null;
   eta_minutes?: number | null;

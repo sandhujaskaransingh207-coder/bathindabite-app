@@ -8,26 +8,39 @@ export interface PriceComparisonMetrics {
   hasExplicitOtherPrice: boolean;
 }
 
-export function getItemSellingPrice(
-  item: Pick<MenuItem, 'price' | 'discount_price'>
+export function getCustomerAppPrice(
+  item: Pick<MenuItem, 'price' | 'app_price'>
 ): number {
-  const price = Number(item.price) || 0;
+  if (
+    item.app_price != null &&
+    Number.isFinite(Number(item.app_price)) &&
+    Number(item.app_price) > 0
+  ) {
+    return Number(item.app_price);
+  }
+  return Number(item.price) || 0;
+}
+
+export function getItemSellingPrice(
+  item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price'>
+): number {
+  const appPrice = getCustomerAppPrice(item);
   const discountPrice =
     item.discount_price != null && Number(item.discount_price) > 0
       ? Number(item.discount_price)
       : null;
 
-  if (discountPrice !== null && discountPrice < price) {
+  if (discountPrice !== null && discountPrice < appPrice) {
     return discountPrice;
   }
-  return price;
+  return appPrice;
 }
 
 export function getMenuItemPriceMetrics(
-  item: Pick<MenuItem, 'price' | 'discount_price' | 'other_app_price'>
+  item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price' | 'other_app_price'>
 ): PriceComparisonMetrics {
+  const appPrice = getCustomerAppPrice(item);
   const sellingPrice = getItemSellingPrice(item);
-  const rawPrice = Number(item.price) || 0;
   const discountPrice =
     item.discount_price != null && Number(item.discount_price) > 0
       ? Number(item.discount_price)
@@ -38,8 +51,8 @@ export function getMenuItemPriceMetrics(
       ? Math.round(item.other_app_price)
       : discountPrice !== null && discountPrice > sellingPrice
         ? Math.round(discountPrice)
-        : rawPrice > sellingPrice
-          ? Math.round(rawPrice)
+        : appPrice > sellingPrice
+          ? Math.round(appPrice)
           : null;
 
   if (explicitOther !== null) {
@@ -103,7 +116,7 @@ function usePriceComparisonToggle(): boolean {
 }
 
 export const PriceComparisonLine: React.FC<{
-  item: Pick<MenuItem, 'price' | 'other_app_price'>;
+  item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price' | 'other_app_price'>;
 }> = ({ item }) => {
   const showOtherApps = usePriceComparisonToggle();
   const { percentLower, otherMin, otherMax } = getMenuItemPriceMetrics(item);

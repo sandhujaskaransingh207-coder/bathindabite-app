@@ -41,6 +41,8 @@ create table if not exists public.menu_items (
   name text not null,
   category text not null,
   price integer not null,
+  app_price integer,
+  discount_price integer,
   is_veg boolean not null default true,
   description text not null default '',
   image_url text not null,
@@ -55,6 +57,9 @@ create table if not exists public.orders (
   order_id text,
   restaurant_id text not null,
   restaurant_name text not null,
+  restaurant_address text,
+  restaurant_lat double precision,
+  restaurant_lng double precision,
   customer_name text not null,
   customer_phone text not null,
   delivery_address text not null,
@@ -80,12 +85,50 @@ create table if not exists public.orders (
   payment_method text not null check (payment_method in ('ONLINE', 'Online', 'COD')),
   payment_status text not null default 'Pending',
   razorpay_payment_id text,
+  pickup_pin text,
+  rider_id text,
+  rider_name text,
+  rider_phone text,
+  rider_lat double precision,
+  rider_lng double precision,
   status text not null default 'Pending' check (
-    status in ('Pending', 'Accepted', 'Preparing', 'Ready_for_Pickup', 'Out_for_Delivery', 'Delivered', 'Cancelled')
+    status in (
+      'Pending', 'Placed', 'Accepted', 'Preparing',
+      'Ready_for_Pickup', 'Handed_Over', 'Picked_Up',
+      'Out_for_Delivery', 'Arriving_Nearby', 'Delivered', 'Cancelled',
+      'PENDING', 'PLACED', 'ACCEPTED', 'PREPARING',
+      'READY_FOR_PICKUP', 'HANDED_OVER', 'PICKED_UP',
+      'OUT_FOR_DELIVERY', 'ARRIVING_NEARBY', 'DELIVERED', 'CANCELLED'
+    )
   ),
   instructions text default '',
+  accepted_at timestamptz,
+  ready_at timestamptz,
+  rider_alerted_at timestamptz,
+  rider_assigned_at timestamptz,
+  handed_over_at timestamptz,
+  delivered_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- Safe idempotent migration for existing deployments
+alter table public.orders add column if not exists pickup_pin text;
+alter table public.orders add column if not exists rider_id text;
+alter table public.orders add column if not exists rider_name text;
+alter table public.orders add column if not exists rider_phone text;
+alter table public.orders add column if not exists rider_lat double precision;
+alter table public.orders add column if not exists rider_lng double precision;
+alter table public.orders add column if not exists restaurant_address text;
+alter table public.orders add column if not exists restaurant_lat double precision;
+alter table public.orders add column if not exists restaurant_lng double precision;
+alter table public.orders add column if not exists accepted_at timestamptz;
+alter table public.orders add column if not exists ready_at timestamptz;
+alter table public.orders add column if not exists rider_alerted_at timestamptz;
+alter table public.orders add column if not exists rider_assigned_at timestamptz;
+alter table public.orders add column if not exists handed_over_at timestamptz;
+alter table public.orders add column if not exists delivered_at timestamptz;
+alter table public.menu_items add column if not exists app_price integer;
+alter table public.menu_items add column if not exists discount_price integer;
 
 -- 5. Daily Essentials Grocery Items table
 create table if not exists public.grocery_items (
@@ -101,6 +144,8 @@ create table if not exists public.grocery_items (
 );
 
 create index if not exists idx_orders_customer_phone on public.orders (customer_phone, created_at desc);
+create index if not exists idx_orders_restaurant_status on public.orders (restaurant_id, status, created_at desc);
+create index if not exists idx_orders_status_created on public.orders (status, created_at desc);
 create index if not exists idx_menu_items_restaurant on public.menu_items (restaurant_id);
 
 -- Enable Row Level Security with permissive client access for customer app

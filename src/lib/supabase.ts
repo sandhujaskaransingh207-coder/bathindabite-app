@@ -619,8 +619,16 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
       : row.in_stock !== undefined && row.in_stock !== null
         ? Boolean(row.in_stock)
         : true;
+  const appPrice =
+    row.app_price != null &&
+    Number.isFinite(Number(row.app_price)) &&
+    Number(row.app_price) > 0
+      ? Number(row.app_price)
+      : null;
   const discountPrice =
-    row.discount_price != null && Number(row.discount_price) > 0
+    row.discount_price != null &&
+    Number.isFinite(Number(row.discount_price)) &&
+    Number(row.discount_price) > 0
       ? Number(row.discount_price)
       : null;
 
@@ -639,6 +647,7 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
     name: String(row.name ?? 'Special Dish'),
     description: String(row.description ?? ''),
     price: Number(row.price) || 0,
+    app_price: appPrice,
     discount_price: discountPrice,
     other_app_price:
       row.other_app_price != null && Number(row.other_app_price) > 0
@@ -647,6 +656,17 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
     rating:
       row.rating != null && Number(row.rating) > 0
         ? Number(row.rating)
+        : undefined,
+    reviews_count:
+      row.reviews_count != null && Number(row.reviews_count) > 0
+        ? Number(row.reviews_count)
+        : row.rating_count != null && Number(row.rating_count) > 0
+          ? Number(row.rating_count)
+          : undefined,
+    tags: Array.isArray(row.tags)
+      ? row.tags.map((t) => String(t).trim()).filter(Boolean)
+      : typeof row.tags === 'string' && row.tags.trim()
+        ? row.tags.split(',').map((t) => t.trim()).filter(Boolean)
         : undefined,
     is_veg: Boolean(row.is_veg),
     category: String(row.category || 'Recommended'),
@@ -665,8 +685,11 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
 const BASE_MENU_ITEM_SELECT_COLUMNS =
   'id, restaurant_id, name, description, price, discount_price, image, is_available, is_veg, category';
 
+const CORE_MENU_ITEM_SELECT_COLUMNS =
+  'id, restaurant_id, name, description, price, app_price, discount_price, image, is_available, is_veg, category';
+
 const MENU_ITEM_SELECT_COLUMNS =
-  `${BASE_MENU_ITEM_SELECT_COLUMNS}, is_recommended, order_count`;
+  `${CORE_MENU_ITEM_SELECT_COLUMNS}, is_recommended, order_count`;
 
 function isMissingMenuItemColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -674,7 +697,9 @@ function isMissingMenuItemColumnError(error: { code?: string; message?: string }
   if (error.code === '42703' || error.code === 'PGRST204') return true;
   return (
     msg.includes('column') &&
-    (msg.includes('order_count') || msg.includes('is_recommended'))
+    (msg.includes('app_price') ||
+      msg.includes('order_count') ||
+      msg.includes('is_recommended'))
   );
 }
 
@@ -703,12 +728,21 @@ export async function fetchMenuItemsByRestaurant(
     let error = initial.error;
 
     if (error && isMissingMenuItemColumnError(error)) {
-      const retry = await supabase
+      const coreRetry = await supabase
         .from('menu_items')
-        .select(BASE_MENU_ITEM_SELECT_COLUMNS)
+        .select(CORE_MENU_ITEM_SELECT_COLUMNS)
         .eq('restaurant_id', restaurantId);
-      rows = (retry.data as Record<string, unknown>[] | null) ?? null;
-      error = retry.error;
+      rows = (coreRetry.data as Record<string, unknown>[] | null) ?? null;
+      error = coreRetry.error;
+
+      if (error && isMissingMenuItemColumnError(error)) {
+        const retry = await supabase
+          .from('menu_items')
+          .select(BASE_MENU_ITEM_SELECT_COLUMNS)
+          .eq('restaurant_id', restaurantId);
+        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
+        error = retry.error;
+      }
     }
 
     if (error) {
@@ -736,6 +770,98 @@ export async function fetchMenuItemsByRestaurant(
           ? err.message
           : 'Unexpected error while loading menu items.',
     };
+  }
+}
+
+export async function fetchMenuItemsByIds(
+  itemIds: string[]
+): Promise<Record<string, MenuItem>> {
+  const uniqueIds = Array.from(
+    new Set(itemIds.map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return {};
+
+  const idSet = new Set(uniqueIds);
+  const map: Record<string, MenuItem> = {};
+
+  if (!supabase) {
+    const localCounts = readLocalItemOrderCounts();
+    const restNameById = new Map(SAMPLE_RESTAURANTS.map((r) => [r.id, r.name]));
+    for (const item of SAMPLE_MENU_ITEMS) {
+      if (idSet.has(item.id)) {
+        map[item.id] = {
+          ...item,
+          restaurant_name: item.restaurant_name || restNameById.get(item.restaurant_id),
+          order_count: (item.order_count ?? 0) + (localCounts[item.id] ?? 0),
+        };
+      }
+    }
+    return map;
+  }
+
+  try {
+    const initial = await supabase
+      .from('menu_items')
+      .select(`${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`)
+      .in('id', uniqueIds);
+
+    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
+    let error = initial.error;
+
+    if (error) {
+      const needsRelFallback =
+        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
+      const needsColFallback = isMissingMenuItemColumnError(error);
+      if (needsRelFallback || needsColFallback) {
+        const retryCols = needsColFallback
+          ? needsRelFallback
+            ? CORE_MENU_ITEM_SELECT_COLUMNS
+            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+          : MENU_ITEM_SELECT_COLUMNS;
+        const retry = await supabase
+          .from('menu_items')
+          .select(retryCols)
+          .in('id', uniqueIds);
+        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
+        error = retry.error;
+        if (error && isMissingMenuItemColumnError(error)) {
+          const baseRetry = await supabase
+            .from('menu_items')
+            .select(
+              needsRelFallback
+                ? BASE_MENU_ITEM_SELECT_COLUMNS
+                : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+            )
+            .in('id', uniqueIds);
+          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
+          error = baseRetry.error;
+          if (error && !needsRelFallback) {
+            const plainRetry = await supabase
+              .from('menu_items')
+              .select(BASE_MENU_ITEM_SELECT_COLUMNS)
+              .in('id', uniqueIds);
+            rows = (plainRetry.data as Record<string, unknown>[] | null) ?? null;
+            error = plainRetry.error;
+          }
+        }
+      }
+    }
+
+    if (error || !rows) {
+      if (error) {
+        console.error('Supabase fetchMenuItemsByIds error:', error);
+      }
+      return map;
+    }
+
+    for (const row of rows) {
+      const mapped = mapMenuItemRow(row);
+      map[mapped.id] = mapped;
+    }
+    return map;
+  } catch (err) {
+    console.error('Supabase fetchMenuItemsByIds unexpected error:', err);
+    return map;
   }
 }
 
@@ -778,8 +904,8 @@ export async function searchLiveMenuItems(
       if (needsRelFallback || needsColFallback) {
         const retryCols = needsColFallback
           ? needsRelFallback
-            ? BASE_MENU_ITEM_SELECT_COLUMNS
-            : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+            ? CORE_MENU_ITEM_SELECT_COLUMNS
+            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
           : MENU_ITEM_SELECT_COLUMNS;
         const retry = await supabase
           .from('menu_items')
@@ -895,8 +1021,8 @@ export async function fetchMenuItemsByCategory(
       if (needsRelFallback || needsColFallback) {
         const retryCols = needsColFallback
           ? needsRelFallback
-            ? BASE_MENU_ITEM_SELECT_COLUMNS
-            : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
+            ? CORE_MENU_ITEM_SELECT_COLUMNS
+            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
           : MENU_ITEM_SELECT_COLUMNS;
         const retry = await queryByColumns(retryCols, mode, restIdsArray);
         rows = (retry.data as Record<string, unknown>[] | null) ?? null;
@@ -1003,10 +1129,94 @@ export class SupabaseOrderError extends Error {
   }
 }
 
+export function generatePickupPin(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+const ORDER_META_KEY = 'bathindabite_order_lifecycle_meta_v1';
+
+type OrderLifecycleMeta = Partial<
+  Pick<
+    Order,
+    | 'pickup_pin'
+    | 'rider_id'
+    | 'rider_name'
+    | 'rider_phone'
+    | 'rider_lat'
+    | 'rider_lng'
+    | 'restaurant_address'
+    | 'restaurant_lat'
+    | 'restaurant_lng'
+    | 'accepted_at'
+    | 'ready_at'
+    | 'rider_alerted_at'
+    | 'rider_assigned_at'
+    | 'handed_over_at'
+    | 'delivered_at'
+  >
+>;
+
+function readOrderMetaMap(): Record<string, OrderLifecycleMeta> {
+  try {
+    const raw = localStorage.getItem(ORDER_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, OrderLifecycleMeta>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOrderMeta(keys: string[], patch: OrderLifecycleMeta) {
+  try {
+    const map = readOrderMetaMap();
+    const cleanedPatch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined) cleanedPatch[k] = v;
+    }
+    for (const key of keys) {
+      if (!key) continue;
+      map[key] = { ...(map[key] || {}), ...(cleanedPatch as OrderLifecycleMeta) };
+    }
+    localStorage.setItem(ORDER_META_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function extractMissingColumnName(error: { message?: string; details?: string | null; hint?: string | null } | null): string | null {
+  if (!error) return null;
+  const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
+  const pgrstMatch = text.match(/['"]([a-zA-Z0-9_]+)['"]\s+column/i) || text.match(/column\s+['"]?([a-zA-Z0-9_]+)['"]?/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+  return null;
+}
+
+const OPTIONAL_ORDER_COLUMNS = [
+  'customer_lat',
+  'customer_lng',
+  'pickup_pin',
+  'rider_id',
+  'rider_name',
+  'rider_phone',
+  'rider_lat',
+  'rider_lng',
+  'restaurant_address',
+  'restaurant_lat',
+  'restaurant_lng',
+  'accepted_at',
+  'ready_at',
+  'rider_alerted_at',
+  'rider_assigned_at',
+  'handed_over_at',
+  'delivered_at',
+];
+
 export async function createOrder(
   payload: Omit<Order, 'id' | 'created_at' | 'status'>
 ): Promise<Order> {
   const generatedOrderId = payload.order_id || `BB-${Date.now().toString().slice(-6)}`;
+  const pickupPin = payload.pickup_pin || generatePickupPin();
   const { formattedPhone } = formatIndianPhone(payload.customer_phone);
   const normalizedCustomerPhone = formattedPhone || payload.customer_phone;
   const normalizedItems = payload.items_json.map((item) => ({
@@ -1036,21 +1246,31 @@ export async function createOrder(
     total_amount: payload.grand_total,
     payout: payload.item_total,
     razorpay_payment_id: payload.razorpay_payment_id ?? null,
+    pickup_pin: pickupPin,
+    rider_id: null,
+    restaurant_address: payload.restaurant_address ?? null,
+    restaurant_lat: payload.restaurant_lat ?? null,
+    restaurant_lng: payload.restaurant_lng ?? null,
     status: 'Pending',
     created_at: new Date().toISOString(),
   };
 
   if (supabase) {
-    const baseInsert = {
+    const insertPayload: Record<string, unknown> = {
       order_id: generatedOrderId,
       restaurant_id: payload.restaurant_id,
       restaurant_name: payload.restaurant_name,
+      restaurant_address: payload.restaurant_address ?? null,
+      restaurant_lat: payload.restaurant_lat ?? null,
+      restaurant_lng: payload.restaurant_lng ?? null,
       customer_name: payload.customer_name,
       customer_phone: normalizedCustomerPhone,
       delivery_address: payload.delivery_address,
       locality: payload.locality,
       latitude: payload.latitude,
       longitude: payload.longitude,
+      customer_lat: payload.latitude,
+      customer_lng: payload.longitude,
       maps_link: payload.maps_link,
       items_json: normalizedItems,
       items: normalizedItems,
@@ -1070,34 +1290,43 @@ export async function createOrder(
       payment_method: payload.payment_method,
       payment_status: payload.payment_status,
       razorpay_payment_id: payload.razorpay_payment_id ?? null,
+      pickup_pin: pickupPin,
       status: 'Pending',
       instructions: payload.instructions,
     };
 
-    let { data, error } = await supabase
-      .from('orders')
-      .insert({
-        ...baseInsert,
-        customer_lat: payload.latitude,
-        customer_lng: payload.longitude,
-      })
-      .select('*')
-      .single();
+    let data: Record<string, unknown> | null = null;
+    let error: { message?: string; details?: string | null; hint?: string | null; code?: string | null } | null = null;
 
-    if (
-      error &&
-      (error.code === 'PGRST204' ||
-        error.code === '42703' ||
-        String(error.message || '').includes('customer_lat') ||
-        String(error.message || '').includes('customer_lng'))
-    ) {
-      const retry = await supabase
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const res = await supabase
         .from('orders')
-        .insert(baseInsert)
+        .insert(insertPayload)
         .select('*')
         .single();
-      data = retry.data;
-      error = retry.error;
+      data = (res.data as Record<string, unknown> | null) ?? null;
+      error = res.error;
+      if (!error) break;
+
+      const isMissingCol =
+        error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').toLowerCase().includes('column');
+      if (!isMissingCol) break;
+
+      const missingCol = extractMissingColumnName(error);
+      if (missingCol && missingCol in insertPayload) {
+        delete insertPayload[missingCol];
+      } else {
+        let strippedAny = false;
+        for (const optCol of OPTIONAL_ORDER_COLUMNS) {
+          if (optCol in insertPayload) {
+            delete insertPayload[optCol];
+            strippedAny = true;
+          }
+        }
+        if (!strippedAny) break;
+      }
     }
 
     if (error) {
@@ -1113,13 +1342,22 @@ export async function createOrder(
       throw new SupabaseOrderError('Supabase order insert returned no data.');
     }
 
+    const savedId = String(data.id || '');
+    saveOrderMeta([savedId, generatedOrderId], {
+      pickup_pin: pickupPin,
+      restaurant_address: payload.restaurant_address ?? null,
+      restaurant_lat: payload.restaurant_lat ?? null,
+      restaurant_lng: payload.restaurant_lng ?? null,
+    });
+
     window.dispatchEvent(new CustomEvent('bathindabite-orders-updated'));
     await incrementMenuItemOrderCounts(normalizedItems);
-    return mapOrderRow(data as Record<string, unknown>);
+    return mapOrderRow(data);
   }
 
   const current = readLocalOrders();
   writeLocalOrders([fallbackOrder, ...current]);
+  saveOrderMeta([fallbackOrder.id, generatedOrderId], { pickup_pin: pickupPin });
   await incrementMenuItemOrderCounts(normalizedItems);
   return fallbackOrder;
 }
@@ -1244,11 +1482,20 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
       ? row.items
       : [];
 
+  const rowId = String(row.id || '');
+  const rowOrderId = row.order_id ? String(row.order_id) : '';
+  const metaMap = readOrderMetaMap();
+  const meta: OrderLifecycleMeta = metaMap[rowId] || (rowOrderId ? metaMap[rowOrderId] : {}) || {};
+
   return {
     ...(row as unknown as Order),
-    id: String(row.id || ''),
+    id: rowId,
+    order_id: rowOrderId || undefined,
     restaurant_id: String(row.restaurant_id || ''),
     restaurant_name: String(row.restaurant_name || 'Bathinda Kitchen'),
+    restaurant_address: row.restaurant_address
+      ? String(row.restaurant_address)
+      : meta.restaurant_address ?? null,
     customer_name: String(row.customer_name || 'Bathinda Foodie'),
     customer_phone: String(row.customer_phone || ''),
     delivery_address: String(row.delivery_address || ''),
@@ -1265,12 +1512,26 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
     grocery_picked_up: Boolean(row.grocery_picked_up),
     grand_total: Number(row.grand_total ?? row.total_amount ?? 0),
-    rider_lat: parseOptionalCoord(row.rider_lat),
-    rider_lng: parseOptionalCoord(row.rider_lng),
-    rider_name: row.rider_name ? String(row.rider_name) : null,
-    rider_phone: row.rider_phone ? String(row.rider_phone) : null,
-    restaurant_lat: parseOptionalCoord(row.restaurant_lat),
-    restaurant_lng: parseOptionalCoord(row.restaurant_lng),
+    pickup_pin: row.pickup_pin ? String(row.pickup_pin) : meta.pickup_pin ?? null,
+    rider_id: row.rider_id ? String(row.rider_id) : meta.rider_id ?? null,
+    rider_lat: parseOptionalCoord(row.rider_lat ?? meta.rider_lat),
+    rider_lng: parseOptionalCoord(row.rider_lng ?? meta.rider_lng),
+    rider_name: row.rider_name ? String(row.rider_name) : meta.rider_name ?? null,
+    rider_phone: row.rider_phone ? String(row.rider_phone) : meta.rider_phone ?? null,
+    restaurant_lat: parseOptionalCoord(row.restaurant_lat ?? meta.restaurant_lat),
+    restaurant_lng: parseOptionalCoord(row.restaurant_lng ?? meta.restaurant_lng),
+    accepted_at: row.accepted_at ? String(row.accepted_at) : meta.accepted_at ?? null,
+    ready_at: row.ready_at ? String(row.ready_at) : meta.ready_at ?? null,
+    rider_alerted_at: row.rider_alerted_at
+      ? String(row.rider_alerted_at)
+      : meta.rider_alerted_at ?? null,
+    rider_assigned_at: row.rider_assigned_at
+      ? String(row.rider_assigned_at)
+      : meta.rider_assigned_at ?? null,
+    handed_over_at: row.handed_over_at
+      ? String(row.handed_over_at)
+      : meta.handed_over_at ?? null,
+    delivered_at: row.delivered_at ? String(row.delivered_at) : meta.delivered_at ?? null,
     eta_minutes:
       row.eta_minutes != null && Number.isFinite(Number(row.eta_minutes))
         ? Number(row.eta_minutes)
@@ -1430,4 +1691,319 @@ export function subscribeToOrderById(
     window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
     void supabase?.removeChannel(channel);
   };
+}
+
+function normalizeLifecycleStatus(status?: string | null): string {
+  return String(status || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+const RIDER_VISIBLE_STATUSES = new Set([
+  'ready',
+  'ready_for_pickup',
+  'handed_over',
+  'picked_up',
+  'out_for_delivery',
+  'arriving_nearby',
+  'delivered',
+  'completed',
+]);
+
+export async function fetchOrdersForRestaurant(
+  restaurantId?: string
+): Promise<Order[]> {
+  if (supabase) {
+    try {
+      let query = supabase
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(80);
+
+      if (restaurantId && restaurantId !== 'all') {
+        query = query.eq('restaurant_id', restaurantId);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        console.error('Supabase fetchOrdersForRestaurant error:', error);
+      } else if (data) {
+        return data.map((row) => mapOrderRow(row as Record<string, unknown>));
+      }
+    } catch (err) {
+      console.error('Supabase fetchOrdersForRestaurant unexpected error:', err);
+    }
+  }
+
+  return readLocalOrders()
+    .filter((o) => !restaurantId || restaurantId === 'all' || o.restaurant_id === restaurantId)
+    .map((o) => mapOrderRow(o as unknown as Record<string, unknown>))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+}
+
+/**
+ * Strictly returns ONLY orders that have reached READY_FOR_PICKUP or later.
+ * Orders in Pending / Placed / Accepted / Preparing are NEVER sent to riders.
+ */
+export async function fetchRiderOrders(riderId: string): Promise<Order[]> {
+  let allOrders: Order[] = [];
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(80);
+
+      if (error) {
+        console.error('Supabase fetchRiderOrders error:', error);
+      } else if (data) {
+        allOrders = data.map((row) => mapOrderRow(row as Record<string, unknown>));
+      }
+    } catch (err) {
+      console.error('Supabase fetchRiderOrders unexpected error:', err);
+    }
+  } else {
+    allOrders = readLocalOrders()
+      .map((o) => mapOrderRow(o as unknown as Record<string, unknown>))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }
+
+  return allOrders.filter((order) => {
+    const norm = normalizeLifecycleStatus(order.status);
+    if (!RIDER_VISIBLE_STATUSES.has(norm)) return false;
+
+    if (norm === 'ready' || norm === 'ready_for_pickup') {
+      return !order.rider_id || order.rider_id === riderId;
+    }
+
+    return !order.rider_id || order.rider_id === riderId;
+  });
+}
+
+export function subscribeToAllOrders(onOrdersChanged: () => void): () => void {
+  const handleLocalEvent = () => onOrdersChanged();
+  window.addEventListener('bathindabite-orders-updated', handleLocalEvent);
+
+  if (!supabase) {
+    return () => {
+      window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
+    };
+  }
+
+  realtimeChannelCounter += 1;
+  const channelName = `orders-all-${realtimeChannelCounter}`;
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'orders',
+      },
+      () => {
+        onOrdersChanged();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
+    void supabase?.removeChannel(channel);
+  };
+}
+
+async function resilientUpdateOrder(
+  orderId: string,
+  patch: Record<string, unknown>,
+  metaKeys: string[] = []
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const metaPatch: OrderLifecycleMeta = {};
+  for (const col of OPTIONAL_ORDER_COLUMNS) {
+    if (col in patch) {
+      (metaPatch as Record<string, unknown>)[col] = patch[col];
+    }
+  }
+  if (Object.keys(metaPatch).length > 0) {
+    saveOrderMeta([orderId, ...metaKeys], metaPatch);
+  }
+
+  if (supabase) {
+    const updatePayload: Record<string, unknown> = { ...patch };
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const { data, error } = await supabase
+        .from('orders')
+        .update(updatePayload)
+        .eq('id', orderId)
+        .select('*')
+        .maybeSingle();
+
+      if (!error) {
+        if (!data) {
+          return { ok: false, error: 'Order not found.' };
+        }
+        window.dispatchEvent(new CustomEvent('bathindabite-orders-updated'));
+        return { ok: true, order: mapOrderRow(data as Record<string, unknown>) };
+      }
+
+      const isMissingCol =
+        error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').toLowerCase().includes('column');
+      if (!isMissingCol) {
+        return { ok: false, error: error.message || 'Unable to update order.' };
+      }
+
+      const missingCol = extractMissingColumnName(error);
+      if (missingCol && missingCol in updatePayload) {
+        delete updatePayload[missingCol];
+      } else {
+        let strippedAny = false;
+        for (const optCol of OPTIONAL_ORDER_COLUMNS) {
+          if (optCol in updatePayload) {
+            delete updatePayload[optCol];
+            strippedAny = true;
+          }
+        }
+        if (!strippedAny) {
+          return { ok: false, error: error.message || 'Unable to update order.' };
+        }
+      }
+    }
+    return { ok: false, error: 'Unable to update order columns.' };
+  }
+
+  const current = readLocalOrders();
+  let updatedOrder: Order | undefined;
+  const nextList = current.map((o) => {
+    if (o.id !== orderId) return o;
+    updatedOrder = { ...o, ...(patch as Partial<Order>) };
+    return updatedOrder;
+  });
+  if (!updatedOrder) {
+    return { ok: false, error: 'Order not found.' };
+  }
+  writeLocalOrders(nextList);
+  return {
+    ok: true,
+    order: mapOrderRow(updatedOrder as unknown as Record<string, unknown>),
+  };
+}
+
+export async function restaurantAcceptOrder(
+  orderId: string,
+  orderCode?: string
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const nowIso = new Date().toISOString();
+  return resilientUpdateOrder(
+    orderId,
+    {
+      status: 'Preparing',
+      accepted_at: nowIso,
+    },
+    orderCode ? [orderCode] : []
+  );
+}
+
+export async function restaurantMarkOrderReady(
+  orderId: string,
+  orderCode?: string
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const nowIso = new Date().toISOString();
+  return resilientUpdateOrder(
+    orderId,
+    {
+      status: 'Ready_for_Pickup',
+      ready_at: nowIso,
+      rider_alerted_at: nowIso,
+    },
+    orderCode ? [orderCode] : []
+  );
+}
+
+export async function restaurantHandOverOrder(
+  order: Order,
+  enteredPin: string
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const expectedPin = String(order.pickup_pin || '').trim();
+  const cleanEntered = enteredPin.trim();
+  if (expectedPin && cleanEntered !== expectedPin) {
+    return {
+      ok: false,
+      error: `Invalid Pickup PIN. Expected ${expectedPin} from rider.`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  return resilientUpdateOrder(
+    order.id,
+    {
+      status: 'Out_for_Delivery',
+      handed_over_at: nowIso,
+      ...(order.rider_assigned_at ? {} : { rider_assigned_at: nowIso }),
+    },
+    order.order_id ? [order.order_id] : []
+  );
+}
+
+export async function riderAcceptReadyOrder(
+  order: Order,
+  rider: {
+    id: string;
+    name: string;
+    phone: string;
+    lat?: number;
+    lng?: number;
+  }
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const norm = normalizeLifecycleStatus(order.status);
+  if (norm !== 'ready' && norm !== 'ready_for_pickup') {
+    return {
+      ok: false,
+      error: 'This order is not ready for rider pickup yet.',
+    };
+  }
+  if (order.rider_id && order.rider_id !== rider.id) {
+    return {
+      ok: false,
+      error: 'Another rider has already accepted this pickup.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  return resilientUpdateOrder(
+    order.id,
+    {
+      rider_id: rider.id,
+      rider_name: rider.name,
+      rider_phone: rider.phone,
+      rider_assigned_at: nowIso,
+      ...(rider.lat != null ? { rider_lat: rider.lat } : {}),
+      ...(rider.lng != null ? { rider_lng: rider.lng } : {}),
+    },
+    order.order_id ? [order.order_id] : []
+  );
+}
+
+export async function riderUpdateDeliveryStatus(
+  order: Order,
+  nextStatus: 'Arriving_Nearby' | 'Delivered',
+  coords?: { lat?: number; lng?: number }
+): Promise<{ ok: boolean; order?: Order; error?: string }> {
+  const nowIso = new Date().toISOString();
+  return resilientUpdateOrder(
+    order.id,
+    {
+      status: nextStatus,
+      ...(nextStatus === 'Delivered' ? { delivered_at: nowIso } : {}),
+      ...(coords?.lat != null ? { rider_lat: coords.lat } : {}),
+      ...(coords?.lng != null ? { rider_lng: coords.lng } : {}),
+    },
+    order.order_id ? [order.order_id] : []
+  );
 }

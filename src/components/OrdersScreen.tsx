@@ -10,7 +10,6 @@ import {
   Navigation,
   PackageCheck,
   Phone,
-  ReceiptText,
   RotateCcw,
   ShoppingBag,
   XCircle,
@@ -22,15 +21,19 @@ import {
   LOCALITY_COORDS,
 } from '../lib/location';
 import {
+  fetchMenuItemsByIds,
   fetchOrdersByPhone,
   fetchRestaurantCoordsById,
-  isSupabaseConfigured,
   subscribeToCustomerOrders,
   subscribeToOrderById,
-  updateLocalDemoOrderPatch,
-  updateLocalDemoOrderStatus,
 } from '../lib/supabase';
-import { Order, OrderStatus, PendingBufferOrder, Restaurant } from '../types';
+import {
+  MenuItem,
+  Order,
+  PendingBufferOrder,
+  Restaurant,
+} from '../types';
+import { getItemSellingPrice } from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
 
 const LiveOrderTrackingMap = lazy(() =>
@@ -51,6 +54,7 @@ interface OrdersScreenProps {
   onCancelBufferOrder: () => void;
   onRetryBufferDispatch: () => void;
   onBrowseHome: () => void;
+  onReorderItems?: (entries: { item: MenuItem; quantity: number }[]) => void;
 }
 
 const LIVE_MAP_STATUSES = new Set([
@@ -58,8 +62,19 @@ const LIVE_MAP_STATUSES = new Set([
   'preparing',
   'ready',
   'ready_for_pickup',
+  'handed_over',
   'picked_up',
   'out_for_delivery',
+  'arriving_nearby',
+]);
+
+const RIDER_ACTIVE_STATUSES = new Set([
+  'ready',
+  'ready_for_pickup',
+  'handed_over',
+  'picked_up',
+  'out_for_delivery',
+  'arriving_nearby',
 ]);
 
 const TERMINAL_STATUSES = new Set(['delivered', 'completed', 'cancelled']);
@@ -80,46 +95,45 @@ function getStatusDisplayInfo(normStatus: string): {
 } {
   switch (normStatus) {
     case 'accepted':
-      return {
-        headline: 'Restaurant accepted your order',
-        badgeText: 'Accepted',
-        badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-        stepIdx: 1,
-        stageIndex: 1,
-      };
     case 'preparing':
       return {
-        headline: 'Kitchen is preparing your meal',
-        badgeText: 'Preparing',
+        headline: 'Accepted — Restaurant is preparing your food',
+        badgeText: normStatus === 'accepted' ? 'Accepted' : 'Preparing',
         badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-        stepIdx: 2,
-        stageIndex: 2,
+        stepIdx: 1,
+        stageIndex: 1,
       };
     case 'ready':
     case 'ready_for_pickup':
       return {
-        headline: 'Order packed & ready for rider pickup',
-        badgeText: 'Ready',
+        headline: 'Food Ready — Rider is heading to the restaurant',
+        badgeText: 'Food Ready',
         badgeClass: 'bg-teal-50 text-teal-700 border-teal-200',
-        stepIdx: 3,
-        stageIndex: 3,
+        stepIdx: 2,
+        stageIndex: 2,
       };
+    case 'handed_over':
     case 'picked_up':
     case 'out_for_delivery':
       return {
-        headline:
-          normStatus === 'picked_up'
-            ? 'Rider picked up your order'
-            : 'Rider is out for delivery near you',
-        badgeText: normStatus === 'picked_up' ? 'Picked Up' : 'Out for Delivery',
+        headline: 'Out for Delivery — Food handed over to rider and on the way',
+        badgeText: 'Out for Delivery',
         badgeClass: 'bg-[#24963F]/10 text-[#24963F] border-[#24963F]/25',
+        stepIdx: 3,
+        stageIndex: 3,
+      };
+    case 'arriving_nearby':
+      return {
+        headline: 'Arriving Nearby — Rider is almost at your doorstep',
+        badgeText: 'Arriving Nearby',
+        badgeClass: 'bg-[#24963F]/15 text-[#24963F] border-[#24963F]/35',
         stepIdx: 4,
         stageIndex: 4,
       };
     case 'delivered':
     case 'completed':
       return {
-        headline: 'Order delivered — enjoy your meal!',
+        headline: 'Delivered — Enjoy your meal!',
         badgeText: 'Delivered',
         badgeClass: 'bg-[#24963F]/10 text-[#24963F] border-[#24963F]/25',
         stepIdx: 5,
@@ -135,8 +149,8 @@ function getStatusDisplayInfo(normStatus: string): {
       };
     default:
       return {
-        headline: 'Waiting for restaurant confirmation...',
-        badgeText: 'Pending',
+        headline: 'Order Placed — Waiting for restaurant confirmation',
+        badgeText: 'Order Placed',
         badgeClass: 'bg-neutral-100 text-neutral-700 border-neutral-200',
         stepIdx: 0,
         stageIndex: 0,
@@ -145,39 +159,39 @@ function getStatusDisplayInfo(normStatus: string): {
 }
 
 const TRACKING_STAGES = [
-  'Pending',
+  'Order Placed',
   'Accepted',
-  'Preparing',
-  'Ready',
+  'Food Ready',
   'Out for Delivery',
+  'Arriving Nearby',
   'Delivered',
 ] as const;
 
 const TIMELINE_STEPS = [
   {
     key: 'placed',
-    label: 'Order sent to restaurant (Pending)',
+    label: 'Order Placed — Waiting for restaurant confirmation',
     icon: Clock,
   },
   {
     key: 'accepted',
-    label: 'Restaurant accepted your order',
-    icon: ReceiptText,
-  },
-  {
-    key: 'preparing',
-    label: 'Freshly preparing in kitchen',
+    label: 'Accepted — Restaurant is preparing your food',
     icon: ChefHat,
   },
   {
     key: 'ready',
-    label: 'Packed & ready for rider pickup',
+    label: 'Food Ready — Rider is heading to the restaurant',
     icon: PackageCheck,
   },
   {
     key: 'delivery',
-    label: 'Out for delivery to your doorstep',
+    label: 'Out for Delivery — Food handed over to rider and on the way',
     icon: Bike,
+  },
+  {
+    key: 'arriving',
+    label: 'Arriving Nearby — Rider approaching your doorstep',
+    icon: Navigation,
   },
 ] as const;
 
@@ -193,6 +207,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   onCancelBufferOrder,
   onRetryBufferDispatch,
   onBrowseHome,
+  onReorderItems,
 }) => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -202,6 +217,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const [fetchedRestCoords, setFetchedRestCoords] = useState<
     Record<string, { latitude: number; longitude: number }>
   >({});
+  const [liveMenuItemsMap, setLiveMenuItemsMap] = useState<Record<string, MenuItem>>({});
   const lastAutoOpenedConfirmedId = useRef<string | null>(confirmedOrder?.id || null);
 
   useEffect(() => {
@@ -269,6 +285,32 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     return { activeOrders: active, pastOrders: past };
   }, [mergedOrders]);
 
+  // Sync live menu_items stock status and pricing for past orders so 1-tap reorder uses live availability
+  useEffect(() => {
+    let cancelled = false;
+    const itemIds: string[] = [];
+    for (const order of pastOrders) {
+      const snaps = Array.isArray(order.items_json) ? order.items_json : [];
+      for (const snap of snaps) {
+        if (snap?.id) itemIds.push(String(snap.id));
+      }
+    }
+    if (itemIds.length === 0) {
+      setLiveMenuItemsMap({});
+      return;
+    }
+
+    void fetchMenuItemsByIds(itemIds).then((map) => {
+      if (!cancelled) {
+        setLiveMenuItemsMap(map);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pastOrders]);
+
   const trackedOrder = useMemo(() => {
     if (!trackedOrderId) return null;
     return mergedOrders.find((o) => o.id === trackedOrderId) || null;
@@ -319,59 +361,16 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     fetchedRestCoords,
   ]);
 
-  // Smooth local demo progression & simulated rider GPS when running without external Supabase credentials
+  // Live polling fallback alongside Realtime subscription so customer sees restaurant & rider updates immediately
   useEffect(() => {
-    if (isSupabaseConfigured) return;
+    if (!isLoggedInCustomer || activeOrders.length === 0) return;
 
-    const latest = orders[0];
-    if (!latest) return;
-    const norm = normalizeStatus(latest.status);
-    if (TERMINAL_STATUSES.has(norm)) return;
+    const timer = window.setInterval(() => {
+      void loadOrders();
+    }, 5000);
 
-    const sequence: OrderStatus[] = [
-      'Pending',
-      'accepted',
-      'preparing',
-      'ready',
-      'picked_up',
-      'out_for_delivery',
-      'Delivered',
-    ];
-    const currentIndex = sequence.findIndex((s) => normalizeStatus(s) === norm);
-    if (currentIndex === -1 || currentIndex >= sequence.length - 1) return;
-
-    const delayMs = norm === 'pending' ? 5000 : 7500;
-    const timer = window.setTimeout(() => {
-      const nextStatus = sequence[currentIndex + 1];
-      const restInfo = restaurantLookup.get(latest.restaurant_id);
-      const cLat = latest.latitude ?? BATHINDA_CENTER.lat;
-      const cLng = latest.longitude ?? BATHINDA_CENTER.lng;
-      const rLat = latest.restaurant_lat ?? restInfo?.latitude ?? cLat + 0.012;
-      const rLng = latest.restaurant_lng ?? restInfo?.longitude ?? cLng - 0.012;
-
-      if (normalizeStatus(nextStatus) === 'picked_up') {
-        updateLocalDemoOrderPatch(latest.id, {
-          status: nextStatus,
-          rider_name: latest.rider_name || 'Harpreet Singh',
-          rider_phone: latest.rider_phone || '+919876543210',
-          rider_lat: Number((rLat + (cLat - rLat) * 0.25).toFixed(6)),
-          rider_lng: Number((rLng + (cLng - rLng) * 0.25).toFixed(6)),
-        });
-      } else if (normalizeStatus(nextStatus) === 'out_for_delivery') {
-        updateLocalDemoOrderPatch(latest.id, {
-          status: nextStatus,
-          rider_name: latest.rider_name || 'Harpreet Singh',
-          rider_phone: latest.rider_phone || '+919876543210',
-          rider_lat: Number((rLat + (cLat - rLat) * 0.65).toFixed(6)),
-          rider_lng: Number((rLng + (cLng - rLng) * 0.65).toFixed(6)),
-        });
-      } else {
-        void updateLocalDemoOrderStatus(latest.id, nextStatus);
-      }
-    }, delayMs);
-
-    return () => window.clearTimeout(timer);
-  }, [orders, restaurantLookup]);
+    return () => window.clearInterval(timer);
+  }, [isLoggedInCustomer, activeOrders.length, customerPhone]);
 
   const formatTime = (iso: string) => {
     try {
@@ -555,7 +554,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                     </span>
                   </div>
                   <span className="font-semibold tabular-nums shrink-0">
-                    ₹{it.price * it.quantity}
+                    ₹{(it.app_price ?? it.price) * it.quantity}
                   </span>
                 </div>
               ))}
@@ -695,6 +694,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     const isOutOrPreparing =
       normStatus === 'preparing' ||
       normStatus === 'out_for_delivery' ||
+      normStatus === 'handed_over' ||
+      normStatus === 'arriving_nearby' ||
       normStatus === 'picked_up' ||
       normStatus === 'accepted' ||
       normStatus === 'ready' ||
@@ -736,22 +737,42 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
         {/* Ordered Items & Quantities */}
         <div className="rounded-xl bg-[#F4F5F7] p-3 space-y-1.5 text-xs">
-          {order.items_json.map((it, idx) => (
-            <div
-              key={`${it.id}-${idx}`}
-              className="flex items-center justify-between gap-2 text-neutral-700"
-            >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <VegBadge isVeg={it.is_veg} size="sm" />
-                <span className="truncate font-semibold">
-                  {it.quantity ?? it.qty ?? 1} × {it.name}
+          {order.items_json.map((it, idx) => {
+            const liveItem = liveMenuItemsMap[String(it.id)];
+            const isItemOutOfStock =
+              !isActiveCard &&
+              Boolean(
+                liveItem && (liveItem.is_available === false || liveItem.in_stock === false)
+              );
+
+            return (
+              <div
+                key={`${it.id}-${idx}`}
+                className={`flex items-center justify-between gap-2 ${
+                  isItemOutOfStock ? 'text-neutral-400' : 'text-neutral-700'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <VegBadge isVeg={it.is_veg} size="sm" />
+                  <span
+                    className={`truncate font-semibold ${
+                      isItemOutOfStock ? 'line-through' : ''
+                    }`}
+                  >
+                    {it.quantity ?? it.qty ?? 1} × {it.name}
+                  </span>
+                  {isItemOutOfStock && (
+                    <span className="rounded-md bg-neutral-200 px-1.5 py-0.5 text-[10px] font-bold text-neutral-600 shrink-0">
+                      Out of stock
+                    </span>
+                  )}
+                </div>
+                <span className="font-bold tabular-nums shrink-0 text-[#1C1C1C]">
+                  ₹{(it.app_price ?? it.price) * (it.quantity ?? it.qty ?? 1)}
                 </span>
               </div>
-              <span className="font-bold tabular-nums shrink-0 text-[#1C1C1C]">
-                ₹{it.price * (it.quantity ?? it.qty ?? 1)}
-              </span>
-            </div>
-          ))}
+            );
+          })}
 
           {Array.isArray(order.grocery_items) && order.grocery_items.length > 0 && (
             <div className="pt-1.5 border-t border-neutral-200/80 space-y-1">
@@ -838,6 +859,86 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             <span>Track Live Order</span>
           </button>
         )}
+
+        {/* 1-Tap Reorder Button on Past Orders */}
+        {!isActiveCard && order.items_json.length > 0 && onReorderItems && (() => {
+          const restMeta = restaurantLookup.get(order.restaurant_id);
+          const isRestClosed = Boolean(restMeta && !restMeta.is_open);
+
+          const availableEntries: { item: MenuItem; quantity: number }[] = [];
+          let outOfStockCount = 0;
+
+          for (const snap of order.items_json) {
+            const snapId = String(snap?.id || '').trim();
+            if (!snapId) continue;
+            const liveItem = liveMenuItemsMap[snapId];
+            if (liveItem && (liveItem.is_available === false || liveItem.in_stock === false)) {
+              outOfStockCount += 1;
+              continue;
+            }
+            const qty = Math.max(1, Math.floor(Number(snap.quantity ?? snap.qty ?? 1) || 1));
+            const resolvedItem: MenuItem = liveItem
+              ? {
+                  ...liveItem,
+                  restaurant_name:
+                    liveItem.restaurant_name || restMeta?.name || order.restaurant_name,
+                }
+              : {
+                  id: snapId,
+                  restaurant_id: order.restaurant_id,
+                  restaurant_name: restMeta?.name || order.restaurant_name,
+                  name: snap.name || 'Ordered Dish',
+                  category: 'Recommended',
+                  price: Number(snap.price) || 0,
+                  app_price: Number(snap.app_price ?? snap.price) || 0,
+                  is_veg: Boolean(snap.is_veg),
+                  description: '',
+                  image_url: restMeta?.image_url || '',
+                  in_stock: true,
+                  is_available: true,
+                };
+            availableEntries.push({ item: resolvedItem, quantity: qty });
+          }
+
+          const liveSubtotal = availableEntries.reduce(
+            (sum, entry) => sum + getItemSellingPrice(entry.item) * entry.quantity,
+            0
+          );
+          const allUnavailable = availableEntries.length === 0;
+          const isDisabled = isRestClosed || allUnavailable;
+
+          return (
+            <div className="space-y-1.5 pt-0.5">
+              {outOfStockCount > 0 && !allUnavailable && !isRestClosed && (
+                <p className="text-[11px] font-medium text-amber-700">
+                  {outOfStockCount} out-of-stock {outOfStockCount === 1 ? 'item' : 'items'} excluded · Live menu prices applied
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={() => {
+                  triggerHaptic(18);
+                  onReorderItems(availableEntries);
+                }}
+                className={`w-full min-h-[44px] rounded-xl font-display text-sm font-extrabold flex items-center justify-center gap-2 transition-transform ${
+                  isDisabled
+                    ? 'bg-neutral-100 border border-neutral-200 text-neutral-400 cursor-not-allowed'
+                    : 'bg-[#1BA672] text-white shadow-sm shadow-[#1BA672]/20 active:scale-[0.98]'
+                }`}
+              >
+                <RotateCcw className="w-4 h-4" />
+                {isRestClosed ? (
+                  <span>Restaurant Closed</span>
+                ) : allUnavailable ? (
+                  <span>Out of stock</span>
+                ) : (
+                  <span className="tabular-nums">Order Again · ₹{liveSubtotal}</span>
+                )}
+              </button>
+            </div>
+          );
+        })()}
       </article>
     );
   };
@@ -961,42 +1062,51 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   />
                 </Suspense>
 
-                <div className="rounded-xl bg-[#F4F5F7] border border-neutral-200/80 p-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-[#24963F] text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <Bike className="w-5 h-5" />
+                {RIDER_ACTIVE_STATUSES.has(normStatus) ? (
+                  <div className="rounded-xl bg-[#F4F5F7] border border-neutral-200/80 p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-[#24963F] text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <Bike className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-[#1C1C1C] truncate">
+                          {order.rider_name || 'Assigning nearby Bathinda rider...'}
+                        </p>
+                        <p className="text-[11px] font-medium text-neutral-500 truncate">
+                          {statusInfo.headline}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-[#1C1C1C] truncate">
-                        {order.rider_name || 'BathindaBite Rider'}
-                      </p>
-                      <p className="text-[11px] font-medium text-neutral-500 truncate">
-                        {statusInfo.headline}
-                      </p>
-                    </div>
-                  </div>
 
-                  {cleanRiderPhone ? (
-                    <a
-                      href={`tel:${cleanRiderPhone}`}
-                      onClick={() => triggerHaptic(15)}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#24963F] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 transition-transform"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Call Rider</span>
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      title="Rider contact becomes active once a delivery partner is assigned"
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-neutral-200 text-neutral-500 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-not-allowed"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Call Rider</span>
-                    </button>
-                  )}
-                </div>
+                    {cleanRiderPhone ? (
+                      <a
+                        href={`tel:${cleanRiderPhone}`}
+                        onClick={() => triggerHaptic(15)}
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#24963F] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 transition-transform"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Call Rider</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        title="Rider contact becomes active once a delivery partner accepts pickup"
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-neutral-200 text-neutral-500 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-not-allowed"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Call Rider</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3.5 py-2.5 flex items-center gap-2.5 text-amber-800">
+                    <ChefHat className="w-4 h-4 shrink-0" />
+                    <p className="text-xs font-semibold">
+                      {statusInfo.headline}. A nearby rider will be alerted as soon as the kitchen marks your order ready.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1044,7 +1154,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       </span>
                     </div>
                     <span className="font-semibold tabular-nums shrink-0">
-                      ₹{it.price * (it.quantity ?? it.qty ?? 1)}
+                      ₹{(it.app_price ?? it.price) * (it.quantity ?? it.qty ?? 1)}
                     </span>
                   </div>
                 ))}

@@ -232,6 +232,97 @@ export const SAMPLE_MENU_ITEMS: MenuItem[] = [
     image_url: '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg',
     in_stock: false,
   },
+  {
+    id: 'm-hav-9',
+    restaurant_id: 'rest-haveli',
+    name: 'Paneer Bhurji',
+    category: 'Veg Main Course',
+    price: 290,
+    rating: 4.8,
+    reviews_count: 9,
+    tags: ['Paneer', 'High Protein', 'North Indian'],
+    is_veg: true,
+    description: 'A flavorful and aromatic vegetarian delicacy, crumbled cottage cheese scrambled with onion, tomato, and Punjabi spices.',
+    image_url: '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg',
+    in_stock: true,
+    is_recommended: true,
+  },
+  {
+    id: 'm-hav-10',
+    restaurant_id: 'rest-haveli',
+    name: 'Matar Paneer',
+    category: 'Veg Main Course',
+    price: 180,
+    discount_price: 175,
+    rating: 4.1,
+    reviews_count: 80,
+    tags: ['Paneer', 'Curry', 'Bestseller'],
+    is_veg: true,
+    description: 'A flavorful and satisfying Indian curry with tender green peas and soft paneer cubes simmered in spiced tomato gravy.',
+    image_url: '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg',
+    in_stock: true,
+    is_recommended: true,
+  },
+  {
+    id: 'm-hav-11',
+    restaurant_id: 'rest-haveli',
+    name: 'Paneer Lababdar',
+    category: 'Veg Main Course',
+    price: 170,
+    rating: 4.6,
+    reviews_count: 15,
+    tags: ['Paneer', 'Makhani', 'Bestseller'],
+    is_veg: true,
+    description: 'Rich and creamy cottage cheese simmered in mildly spiced onion-tomato-cashew gravy finished with butter.',
+    image_url: '/src/assets/images/bathinda_tandoori_platter_1796725776300.jpg',
+    in_stock: true,
+  },
+  {
+    id: 'm-hav-12',
+    restaurant_id: 'rest-haveli',
+    name: 'Hyderabadi Chicken Dum Biryani',
+    category: 'Rice & Biryani',
+    price: 260,
+    discount_price: 229,
+    rating: 4.7,
+    reviews_count: 42,
+    tags: ['Biryani', 'Chicken', 'Dum'],
+    is_veg: false,
+    description: 'Fragrant long-grain basmati rice layered with marinated spiced chicken, saffron, mint, and fried onions.',
+    image_url: '/src/assets/images/bathinda_tandoori_platter_1796725776300.jpg',
+    in_stock: true,
+    is_recommended: true,
+  },
+  {
+    id: 'm-hav-13',
+    restaurant_id: 'rest-haveli',
+    name: 'Tandoori Paneer Makhani Roll',
+    category: 'Starters',
+    price: 145,
+    rating: 4.5,
+    reviews_count: 27,
+    tags: ['Roll', 'Paneer', 'Wrap'],
+    is_veg: true,
+    description: 'Charcoal-grilled paneer tikka wrapped in a flaky paratha with makhani drizzle, mint chutney, and pickled onions.',
+    image_url: '/src/assets/images/bathinda_soya_chaap_1796725778528.jpg',
+    in_stock: true,
+  },
+  {
+    id: 'm-hav-14',
+    restaurant_id: 'rest-haveli',
+    name: 'Haveli Special Punjabi Thali',
+    category: 'Main Course',
+    price: 229,
+    discount_price: 199,
+    rating: 4.6,
+    reviews_count: 64,
+    tags: ['Thali', 'Combo', 'Meal'],
+    is_veg: true,
+    description: 'Complete meal with Dal Makhani, Paneer Curry, Jeera Rice, 2 Butter Naan, Raita, Salad, and Gulab Jamun.',
+    image_url: '/src/assets/images/bathinda_sweets_thali_1796725779918.jpg',
+    in_stock: true,
+    is_recommended: true,
+  },
 
   // Veer Ji Malai Chaap Wale
   {
@@ -552,3 +643,27 @@ export const SAMPLE_GROCERY_ITEMS: GroceryItem[] = [
     in_stock: true,
   },
 ];
+
+export const DEMO_REORDER_ITEMS: MenuItem[] = [
+  {
+    ...SAMPLE_MENU_ITEMS[0], // Smoky Paneer Tikka (8 Pcs) - Bathinda Tandoor Haveli
+    restaurant_name: 'Bathinda Tandoor Haveli',
+  },
+  {
+    ...SAMPLE_MENU_ITEMS[11], // Hyderabadi Chicken Dum Biryani - discounted
+    restaurant_name: 'Bathinda Tandoor Haveli',
+  },
+  {
+    ...SAMPLE_MENU_ITEMS[14], // Creamy Afghani Malai Chaap - Veer Ji Malai Chaap Wale
+    restaurant_name: 'Veer Ji Malai Chaap Wale',
+  },
+  {
+    ...SAMPLE_MENU_ITEMS[20], // Tandoori Paneer Makhani Pizza - Oven Craft
+    restaurant_name: 'Oven Craft Woodfire Pizzeria',
+  },
+  {
+    ...SAMPLE_MENU_ITEMS[7], // Matka Sweet Lassi (in_stock: false) to verify out-of-stock state
+    restaurant_name: 'Bathinda Tandoor Haveli',
+  },
+];
+
