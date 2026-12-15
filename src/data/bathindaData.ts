@@ -1,7 +1,11 @@
 import { GroceryItem, MenuItem, Restaurant } from '../types';
 
 export const DELIVERY_FEE = 30;
+export const PLATFORM_FEE_LOW = 12;
 export const PLATFORM_FEE = 15;
+export const PLATFORM_FEE_THRESHOLD = 130;
+export const computePlatformFee = (itemTotal: number): number =>
+  itemTotal < PLATFORM_FEE_THRESHOLD ? PLATFORM_FEE_LOW : PLATFORM_FEE;
 export const FOOD_GST_RATE = 0.05;
 export const DELIVERY_GST_RATE = 0.05;
 export const PLATFORM_GST_RATE = 0.18;
