@@ -188,6 +188,19 @@ create policy "Customer upsert own profile" on public.customers for all using (t
 drop policy if exists "Customer orders access" on public.orders;
 create policy "Customer orders access" on public.orders for all using (true) with check (true);
 
+-- 6. App Settings table
+create table if not exists public.app_settings (
+  id integer primary key default 1,
+  order_threshold numeric(10,2) not null default 130,
+  platform_fee_small numeric(10,2) not null default 12,
+  platform_fee_large numeric(10,2) not null default 12,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.app_settings enable row level security;
+drop policy if exists "Public read app_settings" on public.app_settings;
+create policy "Public read app_settings" on public.app_settings for select using (true);
+
 -- Enable Supabase Realtime for live order tracking
 alter publication supabase_realtime add table public.orders;
 

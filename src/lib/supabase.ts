@@ -5,6 +5,7 @@ import {
   SAMPLE_RESTAURANTS,
 } from '../data/bathindaData';
 import {
+  AppSettings,
   CustomerSession,
   GroceryItem,
   MenuItem,
@@ -2034,4 +2035,34 @@ export async function riderUpdateDeliveryStatus(
     },
     order.order_id ? [order.order_id] : []
   );
+}
+
+export async function fetchAppSettings(): Promise<AppSettings | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('id, order_threshold, platform_fee_small, platform_fee_large')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (error || !data) {
+      return null;
+    }
+
+    const parseNullableNumber = (val: unknown): number | null => {
+      if (val === null || val === undefined || val === '') return null;
+      const num = Number(val);
+      return Number.isFinite(num) ? num : null;
+    };
+
+    return {
+      id: parseNullableNumber(data.id) ?? 1,
+      order_threshold: parseNullableNumber(data.order_threshold),
+      platform_fee_small: parseNullableNumber(data.platform_fee_small),
+      platform_fee_large: parseNullableNumber(data.platform_fee_large),
+    };
+  } catch {
+    return null;
+  }
 }

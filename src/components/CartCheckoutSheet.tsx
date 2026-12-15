@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import {
   BATHINDA_LOCALITIES,
-  computePlatformFee,
   DELIVERY_GST_RATE,
   FOOD_GST_RATE,
   GROCERY_ADDON_FEE,
@@ -39,11 +38,13 @@ import { triggerHaptic } from '../lib/haptics';
 import { launchRazorpayCheckout } from '../lib/razorpay';
 import {
   createOrder,
+  fetchAppSettings,
   fetchGroceryItems,
   generatePickupPin,
   upsertCustomerProfile,
 } from '../lib/supabase';
 import {
+  AppSettings,
   CartItem,
   CustomerSession,
   GroceryItem,
@@ -162,6 +163,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const wasOpenRef = useRef(false);
   const lastRestaurantIdRef = useRef<string | null>(null);
   const needsGeocodeRef = useRef(false);
@@ -291,6 +293,19 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     };
   }, [isOpen, restaurant?.paired_grocery_store_id]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    void fetchAppSettings().then((res) => {
+      if (!cancelled) {
+        setSettings(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
   if (!isOpen || cart.length === 0 || !restaurant) return null;
 
   const itemTotal = round2(
@@ -313,7 +328,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   );
   const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
 
-  const basePlatformFee = computePlatformFee(itemTotal);
+  const basePlatformFee =
+    itemTotal < (settings?.order_threshold ?? 130)
+      ? (settings?.platform_fee_small ?? 12)
+      : (settings?.platform_fee_large ?? 12);
   const platformGst = round2(basePlatformFee * PLATFORM_GST_RATE);
   const platformFeeInclGst = round2(basePlatformFee + platformGst);
   const deliveryGst = round2(deliveryFee * DELIVERY_GST_RATE);

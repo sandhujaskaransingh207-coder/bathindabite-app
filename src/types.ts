@@ -211,3 +211,10 @@ export interface PendingBufferOrder {
   expires_at: number;
   created_at: string;
 }
+
+export interface AppSettings {
+  id: number;
+  order_threshold?: number | null;
+  platform_fee_small?: number | null;
+  platform_fee_large?: number | null;
+}
