@@ -46,8 +46,28 @@ export function getMenuItemPriceMetrics(
       ? Number(item.discount_price)
       : null;
 
+  if (
+    typeof item.other_app_price === 'number' &&
+    Number.isFinite(item.other_app_price) &&
+    item.other_app_price > appPrice
+  ) {
+    const otherAppPrice = Math.round(item.other_app_price);
+    const percentLower = Math.max(
+      1,
+      Math.round(((otherAppPrice - appPrice) / otherAppPrice) * 100)
+    );
+    return {
+      percentLower,
+      otherMin: otherAppPrice,
+      otherMax: otherAppPrice,
+      hasExplicitOtherPrice: true,
+    };
+  }
+
   const explicitOther =
-    typeof item.other_app_price === 'number' && item.other_app_price > sellingPrice
+    typeof item.other_app_price === 'number' &&
+    Number.isFinite(item.other_app_price) &&
+    item.other_app_price > sellingPrice
       ? Math.round(item.other_app_price)
       : discountPrice !== null && discountPrice > sellingPrice
         ? Math.round(discountPrice)
@@ -63,14 +83,14 @@ export function getMenuItemPriceMetrics(
     return {
       percentLower,
       otherMin: explicitOther,
-      otherMax: explicitOther + 10,
+      otherMax: explicitOther,
       hasExplicitOtherPrice: true,
     };
   }
 
-  const percentLower = sellingPrice >= 70 ? 30 : 20;
-  const otherMin = Math.round(sellingPrice * 1.4);
-  const otherMax = Math.round(sellingPrice * 1.55);
+  const percentLower = appPrice >= 70 ? 30 : 20;
+  const otherMin = Math.round(appPrice * 1.4);
+  const otherMax = Math.round(appPrice * 1.55);
 
   return {
     percentLower,
@@ -119,7 +139,8 @@ export const PriceComparisonLine: React.FC<{
   item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price' | 'other_app_price'>;
 }> = ({ item }) => {
   const showOtherApps = usePriceComparisonToggle();
-  const { percentLower, otherMin, otherMax } = getMenuItemPriceMetrics(item);
+  const { percentLower, otherMin, otherMax, hasExplicitOtherPrice } =
+    getMenuItemPriceMetrics(item);
 
   return (
     <div className="grid items-center overflow-hidden min-h-[18px]" aria-live="off">
@@ -143,7 +164,9 @@ export const PriceComparisonLine: React.FC<{
       >
         <span aria-hidden="true">👀</span>
         <span>
-          Other apps: ₹{otherMin}~{otherMax}
+          {hasExplicitOtherPrice
+            ? `Other apps: ₹${otherMin}`
+            : `Other apps: ₹${otherMin}~${otherMax}`}
         </span>
       </span>
     </div>

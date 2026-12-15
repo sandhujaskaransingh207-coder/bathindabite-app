@@ -293,7 +293,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         pool.find((m) => m.is_recommended) || pool[0] || null;
 
       const itemsWithOtherPrice = pool.filter(
-        (m) => m.other_app_price && m.other_app_price > getItemSellingPrice(m)
+        (m) => m.other_app_price && m.other_app_price > getCustomerAppPrice(m)
       );
 
       let percentLower = 35;
@@ -301,8 +301,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         const avgPct =
           itemsWithOtherPrice.reduce((sum, m) => {
             const other = m.other_app_price!;
-            const selling = getItemSellingPrice(m);
-            return sum + ((other - selling) / other) * 100;
+            const appPrice = getCustomerAppPrice(m);
+            return sum + ((other - appPrice) / other) * 100;
           }, 0) / itemsWithOtherPrice.length;
         percentLower = Math.max(10, Math.round(avgPct));
       }

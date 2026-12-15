@@ -43,6 +43,7 @@ create table if not exists public.menu_items (
   price integer not null,
   app_price integer,
   discount_price integer,
+  other_app_price integer,
   is_veg boolean not null default true,
   description text not null default '',
   image_url text not null,
@@ -69,19 +70,24 @@ create table if not exists public.orders (
   maps_link text,
   items_json jsonb not null default '[]'::jsonb,
   items jsonb not null default '[]'::jsonb,
-  item_total integer not null,
-  delivery_fee integer not null default 30,
+  item_total numeric(10,2) not null,
+  food_subtotal numeric(10,2),
+  delivery_fee numeric(10,2) not null default 30,
   distance_km double precision,
-  platform_fee integer not null default 18,
+  platform_fee numeric(10,2) not null default 15,
+  food_gst numeric(10,2) not null default 0,
+  delivery_gst numeric(10,2) not null default 0,
+  platform_gst numeric(10,2) not null default 0,
+  total_gst numeric(10,2) not null default 0,
   delivery_tip integer not null default 0,
   grocery_store_id text,
   grocery_items jsonb not null default '[]'::jsonb,
-  grocery_total integer not null default 0,
-  grocery_addon_fee integer not null default 0,
+  grocery_total numeric(10,2) not null default 0,
+  grocery_addon_fee numeric(10,2) not null default 0,
   grocery_picked_up boolean not null default false,
-  grand_total integer not null,
-  total_amount integer,
-  payout integer,
+  grand_total numeric(10,2) not null,
+  total_amount numeric(10,2),
+  payout numeric(10,2),
   payment_method text not null check (payment_method in ('ONLINE', 'Online', 'COD')),
   payment_status text not null default 'Pending',
   razorpay_payment_id text,
@@ -129,6 +135,18 @@ alter table public.orders add column if not exists handed_over_at timestamptz;
 alter table public.orders add column if not exists delivered_at timestamptz;
 alter table public.menu_items add column if not exists app_price integer;
 alter table public.menu_items add column if not exists discount_price integer;
+alter table public.menu_items add column if not exists other_app_price integer;
+alter table public.orders add column if not exists food_subtotal numeric(10,2);
+alter table public.orders add column if not exists food_gst numeric(10,2);
+alter table public.orders add column if not exists delivery_gst numeric(10,2);
+alter table public.orders add column if not exists platform_gst numeric(10,2);
+alter table public.orders add column if not exists total_gst numeric(10,2);
+alter table public.orders alter column item_total type numeric(10,2);
+alter table public.orders alter column delivery_fee type numeric(10,2);
+alter table public.orders alter column platform_fee type numeric(10,2);
+alter table public.orders alter column grand_total type numeric(10,2);
+alter table public.orders alter column total_amount type numeric(10,2);
+alter table public.orders alter column payout type numeric(10,2);
 
 -- 5. Daily Essentials Grocery Items table
 create table if not exists public.grocery_items (

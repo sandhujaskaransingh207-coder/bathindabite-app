@@ -92,7 +92,7 @@ export interface MenuItem {
   /** Internal restaurant base cost only — do not display to customers when app_price is present */
   price: number;
   /** Customer-facing menu item price */
-  app_price?: number | null;
+  app_price?: number;
   discount_price?: number | null;
   other_app_price?: number;
   rating?: number;
@@ -138,9 +138,14 @@ export interface Order {
   items_json: OrderItemSnapshot[];
   items?: OrderItemSnapshot[];
   item_total: number;
+  food_subtotal?: number;
   delivery_fee: number;
   distance_km?: number | null;
   platform_fee: number;
+  food_gst?: number;
+  delivery_gst?: number;
+  platform_gst?: number;
+  total_gst?: number;
   delivery_tip?: number;
   grocery_store_id?: string | null;
   grocery_items?: OrderGroceryItem[];

@@ -624,7 +624,7 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
     Number.isFinite(Number(row.app_price)) &&
     Number(row.app_price) > 0
       ? Number(row.app_price)
-      : null;
+      : undefined;
   const discountPrice =
     row.discount_price != null &&
     Number.isFinite(Number(row.discount_price)) &&
@@ -682,25 +682,92 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
   };
 }
 
-const BASE_MENU_ITEM_SELECT_COLUMNS =
-  'id, restaurant_id, name, description, price, discount_price, image, is_available, is_veg, category';
+const MENU_ITEM_FULL_COLUMNS = [
+  'id',
+  'restaurant_id',
+  'name',
+  'description',
+  'price',
+  'app_price',
+  'discount_price',
+  'other_app_price',
+  'image',
+  'is_available',
+  'is_veg',
+  'category',
+  'is_recommended',
+  'order_count',
+];
 
-const CORE_MENU_ITEM_SELECT_COLUMNS =
-  'id, restaurant_id, name, description, price, app_price, discount_price, image, is_available, is_veg, category';
+const OPTIONAL_MENU_ITEM_COLUMNS = [
+  'is_recommended',
+  'order_count',
+  'other_app_price',
+  'discount_price',
+  'app_price',
+];
 
-const MENU_ITEM_SELECT_COLUMNS =
-  `${CORE_MENU_ITEM_SELECT_COLUMNS}, is_recommended, order_count`;
+type PostgrestErrorShape = {
+  message?: string;
+  details?: string | null;
+  hint?: string | null;
+  code?: string | null;
+};
 
-function isMissingMenuItemColumnError(error: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  const msg = String(error.message || '').toLowerCase();
-  if (error.code === '42703' || error.code === 'PGRST204') return true;
-  return (
-    msg.includes('column') &&
-    (msg.includes('app_price') ||
-      msg.includes('order_count') ||
-      msg.includes('is_recommended'))
-  );
+async function executeMenuItemsQuery(
+  buildQuery: (selectClause: string) => PromiseLike<{
+    data: unknown;
+    error: PostgrestErrorShape | null;
+  }>,
+  includeRestaurantJoin = false
+): Promise<{
+  rows: Record<string, unknown>[] | null;
+  error: PostgrestErrorShape | null;
+}> {
+  let columns = [...MENU_ITEM_FULL_COLUMNS];
+  let joinRestaurants = includeRestaurantJoin;
+  let lastRows: Record<string, unknown>[] | null = null;
+  let lastError: PostgrestErrorShape | null = null;
+
+  for (let attempt = 0; attempt < 7; attempt += 1) {
+    const selectClause = joinRestaurants
+      ? `${columns.join(', ')}, restaurants(id, name)`
+      : columns.join(', ');
+    const res = await buildQuery(selectClause);
+    lastRows = (res.data as Record<string, unknown>[] | null) ?? null;
+    lastError = res.error;
+    if (!lastError) break;
+
+    const msg = String(lastError.message || '').toLowerCase();
+    const isRelError =
+      joinRestaurants &&
+      (lastError.code === 'PGRST200' || msg.includes('relationship'));
+    if (isRelError) {
+      joinRestaurants = false;
+      continue;
+    }
+
+    const isMissingCol =
+      lastError.code === 'PGRST204' ||
+      lastError.code === '42703' ||
+      msg.includes('column');
+    if (!isMissingCol) break;
+
+    const missingCol = extractMissingColumnName(lastError);
+    if (missingCol && columns.includes(missingCol)) {
+      columns = columns.filter((c) => c !== missingCol);
+      continue;
+    }
+
+    const optToDrop = OPTIONAL_MENU_ITEM_COLUMNS.find((c) => columns.includes(c));
+    if (optToDrop) {
+      columns = columns.filter((c) => c !== optToDrop);
+      continue;
+    }
+    break;
+  }
+
+  return { rows: lastRows, error: lastError };
 }
 
 export async function fetchMenuItemsByRestaurant(
@@ -718,32 +785,16 @@ export async function fetchMenuItemsByRestaurant(
     };
   }
 
+  const client = supabase;
   try {
-    const initial = await supabase
-      .from('menu_items')
-      .select(MENU_ITEM_SELECT_COLUMNS)
-      .eq('restaurant_id', restaurantId);
-
-    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
-    let error = initial.error;
-
-    if (error && isMissingMenuItemColumnError(error)) {
-      const coreRetry = await supabase
-        .from('menu_items')
-        .select(CORE_MENU_ITEM_SELECT_COLUMNS)
-        .eq('restaurant_id', restaurantId);
-      rows = (coreRetry.data as Record<string, unknown>[] | null) ?? null;
-      error = coreRetry.error;
-
-      if (error && isMissingMenuItemColumnError(error)) {
-        const retry = await supabase
+    const { rows, error } = await executeMenuItemsQuery(
+      (selectCols) =>
+        client
           .from('menu_items')
-          .select(BASE_MENU_ITEM_SELECT_COLUMNS)
-          .eq('restaurant_id', restaurantId);
-        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
-        error = retry.error;
-      }
-    }
+          .select(selectCols)
+          .eq('restaurant_id', restaurantId),
+      false
+    );
 
     if (error) {
       console.error('Supabase menu_items query error:', error, { restaurantId });
@@ -799,53 +850,16 @@ export async function fetchMenuItemsByIds(
     return map;
   }
 
+  const client = supabase;
   try {
-    const initial = await supabase
-      .from('menu_items')
-      .select(`${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`)
-      .in('id', uniqueIds);
-
-    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
-    let error = initial.error;
-
-    if (error) {
-      const needsRelFallback =
-        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
-      const needsColFallback = isMissingMenuItemColumnError(error);
-      if (needsRelFallback || needsColFallback) {
-        const retryCols = needsColFallback
-          ? needsRelFallback
-            ? CORE_MENU_ITEM_SELECT_COLUMNS
-            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
-          : MENU_ITEM_SELECT_COLUMNS;
-        const retry = await supabase
+    const { rows, error } = await executeMenuItemsQuery(
+      (selectCols) =>
+        client
           .from('menu_items')
-          .select(retryCols)
-          .in('id', uniqueIds);
-        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
-        error = retry.error;
-        if (error && isMissingMenuItemColumnError(error)) {
-          const baseRetry = await supabase
-            .from('menu_items')
-            .select(
-              needsRelFallback
-                ? BASE_MENU_ITEM_SELECT_COLUMNS
-                : `${BASE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
-            )
-            .in('id', uniqueIds);
-          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
-          error = baseRetry.error;
-          if (error && !needsRelFallback) {
-            const plainRetry = await supabase
-              .from('menu_items')
-              .select(BASE_MENU_ITEM_SELECT_COLUMNS)
-              .in('id', uniqueIds);
-            rows = (plainRetry.data as Record<string, unknown>[] | null) ?? null;
-            error = plainRetry.error;
-          }
-        }
-      }
-    }
+          .select(selectCols)
+          .in('id', uniqueIds),
+      true
+    );
 
     if (error || !rows) {
       if (error) {
@@ -884,52 +898,20 @@ export async function searchLiveMenuItems(
     };
   }
 
+  const client = supabase;
   try {
-    const initial = await supabase
-      .from('menu_items')
-      .select(`${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`)
-      .ilike('name', `%${trimmed}%`)
-      .limit(25);
-
-    let rows: Record<string, unknown>[] | null =
-      (initial.data as Record<string, unknown>[] | null) ?? null;
-    let error = initial.error;
+    const { rows, error } = await executeMenuItemsQuery(
+      (selectCols) =>
+        client
+          .from('menu_items')
+          .select(selectCols)
+          .ilike('name', `%${trimmed}%`)
+          .limit(25),
+      true
+    );
 
     if (error) {
       console.error('Supabase live search query error:', error, { query: trimmed });
-      // Fallback if FK join or optional popularity columns aren't available in schema
-      const needsRelFallback =
-        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
-      const needsColFallback = isMissingMenuItemColumnError(error);
-      if (needsRelFallback || needsColFallback) {
-        const retryCols = needsColFallback
-          ? needsRelFallback
-            ? CORE_MENU_ITEM_SELECT_COLUMNS
-            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
-          : MENU_ITEM_SELECT_COLUMNS;
-        const retry = await supabase
-          .from('menu_items')
-          .select(retryCols)
-          .ilike('name', `%${trimmed}%`)
-          .limit(25);
-        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
-        error = retry.error;
-        if (error && isMissingMenuItemColumnError(error)) {
-          const baseRetry = await supabase
-            .from('menu_items')
-            .select(BASE_MENU_ITEM_SELECT_COLUMNS)
-            .ilike('name', `%${trimmed}%`)
-            .limit(25);
-          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
-          error = baseRetry.error;
-        }
-        if (error) {
-          console.error('Supabase live search fallback query error:', error, { query: trimmed });
-        }
-      }
-    }
-
-    if (error) {
       return {
         items: [],
         error: error.message || 'Failed to search menu items.',
@@ -986,60 +968,26 @@ export async function fetchMenuItemsByCategory(
 
   const client = supabase;
 
-  const queryByColumns = async (
-    selectColumns: string,
-    mode: 'or' | 'in',
-    restIdsArray: string[]
-  ) => {
-    const base = client.from('menu_items').select(selectColumns);
-    if (mode === 'or') {
-      return base.or(orFilters).limit(80);
-    }
-    return base.in('restaurant_id', restIdsArray).limit(60);
-  };
-
   const runCategoryQuery = async (
     mode: 'or' | 'in',
     restIdsArray: string[]
   ): Promise<{ rows: Record<string, unknown>[]; error: string | null }> => {
-    const initial = await queryByColumns(
-      `${MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`,
-      mode,
-      restIdsArray
+    const { rows, error } = await executeMenuItemsQuery(
+      (selectCols) => {
+        const base = client.from('menu_items').select(selectCols);
+        if (mode === 'or') {
+          return base.or(orFilters).limit(80);
+        }
+        return base.in('restaurant_id', restIdsArray).limit(60);
+      },
+      true
     );
-    let rows = (initial.data as Record<string, unknown>[] | null) ?? null;
-    let error = initial.error;
 
     if (error) {
       console.error('Supabase category menu_items query error:', error, {
         categoryId: trimmed,
         mode,
       });
-      const needsRelFallback =
-        error.code === 'PGRST200' || String(error.message || '').includes('relationship');
-      const needsColFallback = isMissingMenuItemColumnError(error);
-      if (needsRelFallback || needsColFallback) {
-        const retryCols = needsColFallback
-          ? needsRelFallback
-            ? CORE_MENU_ITEM_SELECT_COLUMNS
-            : `${CORE_MENU_ITEM_SELECT_COLUMNS}, restaurants(id, name)`
-          : MENU_ITEM_SELECT_COLUMNS;
-        const retry = await queryByColumns(retryCols, mode, restIdsArray);
-        rows = (retry.data as Record<string, unknown>[] | null) ?? null;
-        error = retry.error;
-        if (error && isMissingMenuItemColumnError(error)) {
-          const baseRetry = await queryByColumns(
-            BASE_MENU_ITEM_SELECT_COLUMNS,
-            mode,
-            restIdsArray
-          );
-          rows = (baseRetry.data as Record<string, unknown>[] | null) ?? null;
-          error = baseRetry.error;
-        }
-      }
-    }
-
-    if (error) {
       return {
         rows: [],
         error: error.message || 'Failed to filter dishes by category.',
@@ -1153,6 +1101,12 @@ type OrderLifecycleMeta = Partial<
     | 'rider_assigned_at'
     | 'handed_over_at'
     | 'delivered_at'
+    | 'food_subtotal'
+    | 'food_gst'
+    | 'delivery_gst'
+    | 'platform_gst'
+    | 'total_gst'
+    | 'grand_total'
   >
 >;
 
@@ -1193,6 +1147,11 @@ function extractMissingColumnName(error: { message?: string; details?: string | 
 }
 
 const OPTIONAL_ORDER_COLUMNS = [
+  'food_subtotal',
+  'food_gst',
+  'delivery_gst',
+  'platform_gst',
+  'total_gst',
   'customer_lat',
   'customer_lng',
   'pickup_pin',
@@ -1275,9 +1234,14 @@ export async function createOrder(
       items_json: normalizedItems,
       items: normalizedItems,
       item_total: payload.item_total,
+      food_subtotal: payload.food_subtotal ?? payload.item_total,
       delivery_fee: payload.delivery_fee,
       distance_km: payload.distance_km ?? null,
       platform_fee: payload.platform_fee,
+      food_gst: payload.food_gst ?? 0,
+      delivery_gst: payload.delivery_gst ?? 0,
+      platform_gst: payload.platform_gst ?? 0,
+      total_gst: payload.total_gst ?? 0,
       delivery_tip: payload.delivery_tip ?? 0,
       grocery_store_id: payload.grocery_store_id ?? null,
       grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
@@ -1286,7 +1250,7 @@ export async function createOrder(
       grocery_picked_up: payload.grocery_picked_up ?? false,
       grand_total: payload.grand_total,
       total_amount: payload.grand_total,
-      payout: payload.item_total,
+      payout: payload.food_subtotal ?? payload.item_total,
       payment_method: payload.payment_method,
       payment_status: payload.payment_status,
       razorpay_payment_id: payload.razorpay_payment_id ?? null,
@@ -1297,8 +1261,9 @@ export async function createOrder(
 
     let data: Record<string, unknown> | null = null;
     let error: { message?: string; details?: string | null; hint?: string | null; code?: string | null } | null = null;
+    let roundedNumericForIntSchema = false;
 
-    for (let attempt = 0; attempt < 6; attempt += 1) {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
       const res = await supabase
         .from('orders')
         .insert(insertPayload)
@@ -1308,10 +1273,39 @@ export async function createOrder(
       error = res.error;
       if (!error) break;
 
+      const msgLower = String(error.message || '').toLowerCase();
+
+      if (
+        !roundedNumericForIntSchema &&
+        (error.code === '22P02' || msgLower.includes('invalid input syntax for type integer'))
+      ) {
+        roundedNumericForIntSchema = true;
+        for (const numCol of [
+          'item_total',
+          'food_subtotal',
+          'delivery_fee',
+          'platform_fee',
+          'food_gst',
+          'delivery_gst',
+          'platform_gst',
+          'total_gst',
+          'grocery_total',
+          'grocery_addon_fee',
+          'grand_total',
+          'total_amount',
+          'payout',
+        ]) {
+          if (typeof insertPayload[numCol] === 'number') {
+            insertPayload[numCol] = Math.round(insertPayload[numCol] as number);
+          }
+        }
+        continue;
+      }
+
       const isMissingCol =
         error.code === 'PGRST204' ||
         error.code === '42703' ||
-        String(error.message || '').toLowerCase().includes('column');
+        msgLower.includes('column');
       if (!isMissingCol) break;
 
       const missingCol = extractMissingColumnName(error);
@@ -1348,6 +1342,12 @@ export async function createOrder(
       restaurant_address: payload.restaurant_address ?? null,
       restaurant_lat: payload.restaurant_lat ?? null,
       restaurant_lng: payload.restaurant_lng ?? null,
+      food_subtotal: payload.food_subtotal ?? payload.item_total,
+      food_gst: payload.food_gst,
+      delivery_gst: payload.delivery_gst,
+      platform_gst: payload.platform_gst,
+      total_gst: payload.total_gst,
+      grand_total: payload.grand_total,
     });
 
     window.dispatchEvent(new CustomEvent('bathindabite-orders-updated'));
@@ -1357,7 +1357,15 @@ export async function createOrder(
 
   const current = readLocalOrders();
   writeLocalOrders([fallbackOrder, ...current]);
-  saveOrderMeta([fallbackOrder.id, generatedOrderId], { pickup_pin: pickupPin });
+  saveOrderMeta([fallbackOrder.id, generatedOrderId], {
+    pickup_pin: pickupPin,
+    food_subtotal: payload.food_subtotal ?? payload.item_total,
+    food_gst: payload.food_gst,
+    delivery_gst: payload.delivery_gst,
+    platform_gst: payload.platform_gst,
+    total_gst: payload.total_gst,
+    grand_total: payload.grand_total,
+  });
   await incrementMenuItemOrderCounts(normalizedItems);
   return fallbackOrder;
 }
@@ -1511,7 +1519,27 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     grocery_total: Number(row.grocery_total ?? 0),
     grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
     grocery_picked_up: Boolean(row.grocery_picked_up),
-    grand_total: Number(row.grand_total ?? row.total_amount ?? 0),
+    food_subtotal:
+      row.food_subtotal != null && Number.isFinite(Number(row.food_subtotal))
+        ? Number(row.food_subtotal)
+        : meta.food_subtotal ?? Number(row.item_total ?? 0),
+    food_gst:
+      row.food_gst != null && Number.isFinite(Number(row.food_gst))
+        ? Number(row.food_gst)
+        : meta.food_gst,
+    delivery_gst:
+      row.delivery_gst != null && Number.isFinite(Number(row.delivery_gst))
+        ? Number(row.delivery_gst)
+        : meta.delivery_gst,
+    platform_gst:
+      row.platform_gst != null && Number.isFinite(Number(row.platform_gst))
+        ? Number(row.platform_gst)
+        : meta.platform_gst,
+    total_gst:
+      row.total_gst != null && Number.isFinite(Number(row.total_gst))
+        ? Number(row.total_gst)
+        : meta.total_gst,
+    grand_total: Number(meta.grand_total ?? row.grand_total ?? row.total_amount ?? 0),
     pickup_pin: row.pickup_pin ? String(row.pickup_pin) : meta.pickup_pin ?? null,
     rider_id: row.rider_id ? String(row.rider_id) : meta.rider_id ?? null,
     rider_lat: parseOptionalCoord(row.rider_lat ?? meta.rider_lat),

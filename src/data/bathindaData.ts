@@ -1,9 +1,10 @@
 import { GroceryItem, MenuItem, Restaurant } from '../types';
 
 export const DELIVERY_FEE = 30;
-export const PLATFORM_BASE_FEE = 15;
-export const PACKAGING_GOVT_FEE = 3;
-export const PLATFORM_FEE = PLATFORM_BASE_FEE + PACKAGING_GOVT_FEE;
+export const PLATFORM_FEE = 15;
+export const FOOD_GST_RATE = 0.05;
+export const DELIVERY_GST_RATE = 0.05;
+export const PLATFORM_GST_RATE = 0.18;
 export const GROCERY_ADDON_FEE = 15;
 export const MAX_GROCERY_ITEMS = 5;
 
