@@ -301,9 +301,9 @@ export function calculateHaversineKm(
 
 export function computeTieredDeliveryFee(distanceKm: number): number {
   if (!Number.isFinite(distanceKm) || distanceKm <= 3) {
-    return Math.max(25, Math.round(Math.max(0, distanceKm) * 10));
+    return 30;
   }
-  return Math.round(3 * 10 + (distanceKm - 3) * 9.5);
+  return Math.round(30 + (distanceKm - 3) * 9.5);
 }
 
 export function estimateRoadDistanceKmFallback(
