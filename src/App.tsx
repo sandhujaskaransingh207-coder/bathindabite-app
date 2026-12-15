@@ -20,6 +20,7 @@ import {
   fetchMenuItemsByRestaurant,
   fetchOrdersByPhone,
   fetchRestaurants,
+  getCachedMenuCache,
   getCachedRestaurants,
   getSavedSession,
   saveSessionLocally,
@@ -118,7 +119,11 @@ export default function App() {
   const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(
     () => getCachedRestaurants().length === 0
   );
-  const [menuCache, setMenuCache] = useState<Record<string, MenuItem[]>>({});
+  const [menuCache, setMenuCache] = useState<Record<string, MenuItem[]>>(() =>
+    getCachedMenuCache()
+  );
+  const menuCacheRef = useRef<Record<string, MenuItem[]>>(menuCache);
+  menuCacheRef.current = menuCache;
   const [menuErrors, setMenuErrors] = useState<Record<string, string | null>>({});
   const [loadingMenuForId, setLoadingMenuForId] = useState<string | null>(null);
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
@@ -170,16 +175,17 @@ export default function App() {
   }, []);
 
   const loadMenuForRestaurant = useCallback((rest: Restaurant, forceRefresh = false) => {
-    if (!forceRefresh && menuCache[rest.id] && menuCache[rest.id].length > 0) {
-      return;
+    const hasCached = Boolean(menuCacheRef.current[rest.id]?.length);
+    if (!hasCached || forceRefresh) {
+      setLoadingMenuForId(hasCached ? null : rest.id);
     }
-
-    setLoadingMenuForId(rest.id);
     setMenuErrors((prev) => ({ ...prev, [rest.id]: null }));
 
     void fetchMenuItemsByRestaurant(rest.id).then(({ items, error }) => {
       if (error) {
-        setMenuErrors((prev) => ({ ...prev, [rest.id]: error }));
+        if (!hasCached) {
+          setMenuErrors((prev) => ({ ...prev, [rest.id]: error }));
+        }
       } else {
         setMenuCache((prev) => ({
           ...prev,
@@ -188,7 +194,7 @@ export default function App() {
       }
       setLoadingMenuForId((current) => (current === rest.id ? null : current));
     });
-  }, [menuCache]);
+  }, []);
 
   // Keep in-memory menuCache order_count in sync immediately after orders complete
   useEffect(() => {
@@ -383,6 +389,9 @@ export default function App() {
   // Always keep View Cart bar visible whenever cart has 1 or more items (never hide on scroll down/pause)
   useEffect(() => {
     setShowCartBar(cartItemCount > 0);
+    if (cartItemCount > 0) {
+      void import('./components/CartCheckoutSheet');
+    }
   }, [cartItemCount]);
 
   const handleAddItem = (item: MenuItem) => {
@@ -785,11 +794,11 @@ export default function App() {
               </div>
             )}
 
-            {/* Rock-Solid Fixed Bottom Navigation Bar (hidden inside Restaurant Menu Page) */}
-            {!isRestaurantMenuOpen && (
+            {/* Rock-Solid Fixed Bottom Navigation Bar (hidden inside Restaurant Menu or Checkout Page) */}
+            {!isRestaurantMenuOpen && !showCartSheet && (
               <nav
                 aria-label="Primary navigation"
-                className="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
+                className="fixed bottom-0 left-0 right-0 z-40 mx-auto max-w-md bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
               >
                 <div className="grid grid-cols-4 items-center h-16 px-2">
                   {(

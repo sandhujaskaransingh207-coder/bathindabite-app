@@ -33,7 +33,89 @@ const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
 const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
 const LOCAL_ITEM_ORDER_COUNTS_KEY = 'bathindabite_local_item_order_counts_v1';
+const LOCAL_MENU_CACHE_KEY = 'bathindabite_menu_cache_v1';
+const LOCAL_APP_SETTINGS_KEY = 'bathindabite_app_settings_v1';
+const MAX_CACHED_MENUS = 12;
 const MOCK_RESTAURANT_IDS = new Set(SAMPLE_RESTAURANTS.map((r) => r.id));
+
+let inMemoryAppSettings: AppSettings | null = null;
+let inMemoryMenuCache: Record<string, MenuItem[]> | null = null;
+
+interface StoredMenuEntry {
+  items: MenuItem[];
+  updatedAt: number;
+}
+
+export function getCachedMenuCache(): Record<string, MenuItem[]> {
+  if (inMemoryMenuCache) return inMemoryMenuCache;
+  try {
+    const raw = localStorage.getItem(LOCAL_MENU_CACHE_KEY);
+    if (!raw) {
+      inMemoryMenuCache = {};
+      return inMemoryMenuCache;
+    }
+    const parsed = JSON.parse(raw) as Record<string, StoredMenuEntry | MenuItem[]>;
+    const hydrated: Record<string, MenuItem[]> = {};
+    if (parsed && typeof parsed === 'object') {
+      for (const [restId, entry] of Object.entries(parsed)) {
+        if (Array.isArray(entry)) {
+          hydrated[restId] = entry;
+        } else if (entry && Array.isArray(entry.items)) {
+          hydrated[restId] = entry.items;
+        }
+      }
+    }
+    inMemoryMenuCache = hydrated;
+    return hydrated;
+  } catch {
+    inMemoryMenuCache = {};
+    return inMemoryMenuCache;
+  }
+}
+
+export function saveRestaurantMenuCache(restaurantId: string, items: MenuItem[]): void {
+  if (!restaurantId) return;
+  const current = { ...getCachedMenuCache(), [restaurantId]: items };
+  inMemoryMenuCache = current;
+  try {
+    const raw = localStorage.getItem(LOCAL_MENU_CACHE_KEY);
+    const parsed: Record<string, StoredMenuEntry> = raw ? JSON.parse(raw) : {};
+    const nextStore: Record<string, StoredMenuEntry> = {
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      [restaurantId]: { items, updatedAt: Date.now() },
+    };
+    const entries = Object.entries(nextStore).sort(
+      (a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0)
+    );
+    const trimmed = Object.fromEntries(entries.slice(0, MAX_CACHED_MENUS));
+    localStorage.setItem(LOCAL_MENU_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getCachedAppSettings(): AppSettings | null {
+  if (inMemoryAppSettings) return inMemoryAppSettings;
+  try {
+    const raw = localStorage.getItem(LOCAL_APP_SETTINGS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AppSettings;
+    if (!parsed || typeof parsed !== 'object') return null;
+    inMemoryAppSettings = parsed;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveAppSettingsCache(settings: AppSettings): void {
+  inMemoryAppSettings = settings;
+  try {
+    localStorage.setItem(LOCAL_APP_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function readLocalItemOrderCounts(): Record<string, number> {
   try {
@@ -809,8 +891,11 @@ export async function fetchMenuItemsByRestaurant(
       return { items: [], error: null };
     }
 
+    const mappedItems = rows.map((row) => mapMenuItemRow(row));
+    saveRestaurantMenuCache(restaurantId, mappedItems);
+
     return {
-      items: rows.map((row) => mapMenuItemRow(row)),
+      items: mappedItems,
       error: null,
     };
   } catch (err) {
@@ -2058,7 +2143,7 @@ export async function fetchAppSettings(): Promise<AppSettings | null> {
       return Number.isFinite(num) ? num : null;
     };
 
-    return {
+    const mappedSettings: AppSettings = {
       id: parseNullableNumber(data.id) ?? 1,
       order_threshold: parseNullableNumber(data.order_threshold),
       platform_fee_small: parseNullableNumber(data.platform_fee_small),
@@ -2068,6 +2153,8 @@ export async function fetchAppSettings(): Promise<AppSettings | null> {
       extra_per_km_fee: parseNullableNumber(data.extra_per_km_fee),
       rain_surge_fee: parseNullableNumber(data.rain_surge_fee),
     };
+    saveAppSettingsCache(mappedSettings);
+    return mappedSettings;
   } catch {
     return null;
   }

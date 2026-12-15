@@ -1,8 +1,10 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Banknote,
   Check,
+  ChevronRight,
   ChevronUp,
   CreditCard,
   Heart,
@@ -41,6 +43,7 @@ import {
   fetchAppSettings,
   fetchGroceryItems,
   generatePickupPin,
+  getCachedAppSettings,
   upsertCustomerProfile,
 } from '../lib/supabase';
 import {
@@ -158,16 +161,26 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [isOtherTipMode, setIsOtherTipMode] = useState<boolean>(false);
   const [customTipInput, setCustomTipInput] = useState<string>('');
   const [showGstBreakdown, setShowGstBreakdown] = useState<boolean>(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'ONLINE' | 'COD'>('ONLINE');
   const [placingMethod, setPlacingMethod] = useState<PaymentMethod | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(() => getCachedAppSettings());
+  const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !getCachedAppSettings());
+  const [optimisticQtyOverrides, setOptimisticQtyOverrides] = useState<Record<string, number>>({});
+
+  const activeOpen = isOpen && cart.length > 0 && Boolean(restaurant);
+  const [shouldRender, setShouldRender] = useState<boolean>(activeOpen);
+  const [isTransitionVisible, setIsTransitionVisible] = useState<boolean>(false);
+
   const wasOpenRef = useRef(false);
   const lastRestaurantIdRef = useRef<string | null>(null);
   const needsGeocodeRef = useRef(false);
   const geocodeSeqRef = useRef(0);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const pinResolvedRef = useRef<(res: DoorstepPinResult) => void>(() => {});
 
   const restLat = restaurant?.latitude ?? BATHINDA_CENTER.lat;
   const restLng = restaurant?.longitude ?? BATHINDA_CENTER.lng;
@@ -282,11 +295,58 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   }, [isOpen, restaurant?.paired_grocery_store_id]);
 
   useEffect(() => {
+    setOptimisticQtyOverrides({});
+  }, [cart]);
+
+  useEffect(() => {
+    if (activeOpen) {
+      setShouldRender(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setIsTransitionVisible(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    } else {
+      setIsTransitionVisible(false);
+      const timer = window.setTimeout(() => {
+        setShouldRender(false);
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeOpen]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [shouldRender]);
+
+  useEffect(() => {
+    if (errorInfo && errorRef.current) {
+      errorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [errorInfo]);
+
+  useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
+    if (!getCachedAppSettings()) {
+      setLoadingSettings(true);
+    }
     void fetchAppSettings().then((res) => {
       if (!cancelled) {
-        setSettings(res);
+        if (res) {
+          setSettings(res);
+        }
+        setLoadingSettings(false);
       }
     });
     return () => {
@@ -294,10 +354,50 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     };
   }, [isOpen]);
 
-  if (!isOpen || cart.length === 0 || !restaurant) return null;
+  const effectiveCart = useMemo(() => {
+    return cart
+      .map((entry) => {
+        const override = optimisticQtyOverrides[entry.item.id];
+        return override !== undefined ? { ...entry, quantity: override } : entry;
+      })
+      .filter((entry) => entry.quantity > 0);
+  }, [cart, optimisticQtyOverrides]);
 
+  const memoizedDoorstepPicker = useMemo(
+    () => (
+      <Suspense
+        fallback={
+          <div className="h-52 w-full rounded-2xl bg-neutral-200/80 animate-pulse flex items-center justify-center text-xs font-semibold text-neutral-500">
+            Loading Satellite Map...
+          </div>
+        }
+      >
+        <LazyLeafletDoorstepPicker
+          initialLat={pinLat}
+          initialLng={pinLng}
+          isOpen={activeOpen}
+          autoDetectOnMount={false}
+          heightClassName="h-52"
+          externalCenter={externalCenter}
+          onCoordsChange={(lat, lng) => {
+            geocodeSeqRef.current += 1;
+            needsGeocodeRef.current = false;
+            setPinSource('manual');
+            setPinLat(lat);
+            setPinLng(lng);
+          }}
+          onPinResolved={(res) => pinResolvedRef.current(res)}
+        />
+      </Suspense>
+    ),
+    [pinLat, pinLng, activeOpen, externalCenter]
+  );
+
+  if (!shouldRender || effectiveCart.length === 0 || !restaurant) return null;
+
+  const totalCartItems = effectiveCart.reduce((sum, c) => sum + c.quantity, 0);
   const itemTotal = round2(
-    cart.reduce((sum, c) => sum + getItemSellingPrice(c.item) * c.quantity, 0)
+    effectiveCart.reduce((sum, c) => sum + getItemSellingPrice(c.item) * c.quantity, 0)
   );
 
   const selectedGroceryEntries = groceryItems
@@ -484,6 +584,28 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     saveLocation(updatedLoc);
     onLocationUpdated(updatedLoc);
   };
+  pinResolvedRef.current = handlePinResolved;
+
+  const handleOptimisticIncrement = (itemId: string, currentQty: number) => {
+    triggerHaptic(12);
+    setOptimisticQtyOverrides((prev) => ({ ...prev, [itemId]: currentQty + 1 }));
+    onIncrementItem(itemId);
+  };
+
+  const handleOptimisticDecrement = (itemId: string, currentQty: number) => {
+    triggerHaptic(12);
+    setOptimisticQtyOverrides((prev) => ({
+      ...prev,
+      [itemId]: Math.max(0, currentQty - 1),
+    }));
+    onDecrementItem(itemId);
+  };
+
+  const handleOptimisticRemove = (itemId: string) => {
+    triggerHaptic(15);
+    setOptimisticQtyOverrides((prev) => ({ ...prev, [itemId]: 0 }));
+    onRemoveItem(itemId);
+  };
 
   const scheduleGeocodeFromTypedInputs = (
     nextLandmark: string,
@@ -618,7 +740,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       const restaurantAddress = restaurant.locality
         ? `${restaurant.locality}, Bathinda`
         : 'Bathinda';
-      const normalizedCartItems = cart.map((c) => {
+      const normalizedCartItems = effectiveCart.map((c) => {
         const customerItemPrice = getItemSellingPrice(c.item);
         return {
           id: c.item.id,
@@ -782,51 +904,50 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-[2px]"
-      onClick={onClose}
+      className={`fixed inset-0 z-50 bg-gray-50 flex flex-col transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        isTransitionVisible
+          ? 'translate-y-0 opacity-100'
+          : 'translate-y-6 opacity-0 pointer-events-none'
+      }`}
     >
-      <div
-        className="w-full max-w-[430px] max-h-[92vh] rounded-t-3xl bg-[#F4F5F7] shadow-2xl flex flex-col animate-sheet-up overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Sheet Header */}
-        <div className="bg-white px-5 pt-3 pb-3 border-b border-neutral-200/80 shrink-0">
-          <div className="w-10 h-1.5 bg-neutral-300 rounded-full mx-auto mb-3" />
-          <div className="flex items-center justify-between gap-2">
+      <div className="w-full max-w-md mx-auto h-full flex flex-col bg-gray-50">
+        {/* Sticky Solid White Top Header */}
+        <header className="sticky top-0 z-10 bg-white border-b border-gray-200/80 px-3 py-2.5 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back to restaurant menu"
+              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 active:scale-95 transition-transform shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-extrabold text-[#1C1C1C] truncate">
+              <h2 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
                 {restaurant.name}
               </h2>
-              <p className="text-xs text-neutral-500">
-                Direct menu pricing · {restaurant.delivery_time}
+              <p className="text-[11px] font-medium text-neutral-500 truncate tabular-nums">
+                {totalCartItems} {totalCartItems === 1 ? 'item' : 'items'} · {restaurant.delivery_time}
               </p>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={onClearCart}
-                aria-label="Clear cart"
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-neutral-100"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close cart"
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-neutral-500 hover:bg-neutral-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
           </div>
-        </div>
 
-        {/* Scrollable Sheet Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <button
+            type="button"
+            onClick={onClearCart}
+            aria-label="Clear cart"
+            title="Clear cart"
+            className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-neutral-500 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-95 transition-colors shrink-0"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </header>
+
+        {/* Smoothly Scrollable Middle Section */}
+        <div className="flex-1 overflow-y-auto px-4 pt-4 pb-28 space-y-4 overscroll-contain">
           {/* Cart Items Card */}
-          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-3">
-            {cart.map(({ item, quantity }) => (
+          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-3.5">
+            {effectiveCart.map(({ item, quantity }) => (
               <div key={item.id} className="flex items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <div className="pt-0.5">
@@ -846,8 +967,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   <div className="h-8 rounded-xl border border-[#E23744]/40 bg-[#E23744]/5 text-[#E23744] flex items-center gap-1 px-1.5">
                     <button
                       type="button"
-                      onClick={() => onDecrementItem(item.id)}
-                      className="w-6 h-7 flex items-center justify-center"
+                      onClick={() => handleOptimisticDecrement(item.id, quantity)}
+                      className="w-6 h-7 flex items-center justify-center active:scale-90 transition-transform"
                       aria-label={
                         quantity === 1
                           ? `Remove ${item.name} from cart`
@@ -861,8 +982,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onIncrementItem(item.id)}
-                      className="w-6 h-7 flex items-center justify-center"
+                      onClick={() => handleOptimisticIncrement(item.id, quantity)}
+                      className="w-6 h-7 flex items-center justify-center active:scale-90 transition-transform"
                       aria-label={`Increase quantity of ${item.name}`}
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -873,7 +994,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onRemoveItem(item.id)}
+                    onClick={() => handleOptimisticRemove(item.id)}
                     aria-label={`Delete ${item.name} from cart`}
                     title="Remove item"
                     className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
@@ -1148,9 +1269,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="font-semibold text-[#1C1C1C] tabular-nums shrink-0">
-                  ₹{formatCurrencyValue(deliveryFee)}
-                </span>
+                {loadingSettings && !settings ? (
+                  <span className="h-4 w-12 rounded bg-neutral-200 animate-pulse shrink-0" />
+                ) : (
+                  <span className="font-semibold text-[#1C1C1C] tabular-nums shrink-0">
+                    ₹{formatCurrencyValue(deliveryFee)}
+                  </span>
+                )}
               </div>
 
               {/* Delivery Tip Row */}
@@ -1194,18 +1319,26 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 >
                   GST &amp; Other Charges
                 </button>
-                <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                  ₹{gstAndOtherChargesTotal.toFixed(2)}
-                </span>
+                {loadingSettings && !settings ? (
+                  <span className="h-4 w-14 rounded bg-neutral-200 animate-pulse shrink-0" />
+                ) : (
+                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                    ₹{gstAndOtherChargesTotal.toFixed(2)}
+                  </span>
+                )}
               </div>
 
               <div className="pt-2.5 border-t border-dashed border-neutral-200 flex justify-between items-center">
                 <span className="font-display text-base font-extrabold text-[#1C1C1C]">
                   To Pay
                 </span>
-                <span className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums">
-                  ₹{toPay.toFixed(2)}
-                </span>
+                {loadingSettings && !settings ? (
+                  <span className="h-5 w-16 rounded bg-neutral-200 animate-pulse shrink-0" />
+                ) : (
+                  <span className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums">
+                    ₹{toPay.toFixed(2)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1280,31 +1413,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               Delivery Location &amp; Details
             </h3>
 
-            {/* Interactive Satellite + Street Labels Leaflet Pin Picker (Lazy-Loaded) */}
-            <Suspense
-              fallback={
-                <div className="h-52 w-full rounded-2xl bg-neutral-200/80 animate-pulse flex items-center justify-center text-xs font-semibold text-neutral-500">
-                  Loading Satellite Map...
-                </div>
-              }
-            >
-              <LazyLeafletDoorstepPicker
-                initialLat={pinLat}
-                initialLng={pinLng}
-                isOpen={isOpen}
-                autoDetectOnMount={false}
-                heightClassName="h-52"
-                externalCenter={externalCenter}
-                onCoordsChange={(lat, lng) => {
-                  geocodeSeqRef.current += 1;
-                  needsGeocodeRef.current = false;
-                  setPinSource('manual');
-                  setPinLat(lat);
-                  setPinLng(lng);
-                }}
-                onPinResolved={handlePinResolved}
-              />
-            </Suspense>
+            {/* Memoized Interactive Satellite + Street Labels Leaflet Pin Picker */}
+            {memoizedDoorstepPicker}
 
             {(geocodingAddress || pinStatusNote) && (
               <div className="rounded-xl bg-[#F4F5F7] border border-neutral-200/80 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
@@ -1447,6 +1557,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
           {errorInfo && (
             <div
+              ref={errorRef}
               role="alert"
               className="rounded-2xl bg-red-600 text-white p-4 shadow-lg border-2 border-red-700 space-y-1.5"
             >
@@ -1465,64 +1576,128 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             </div>
           )}
 
-          {/* Two Clean Payment Cards */}
-          <div className="space-y-2.5 pb-4">
-            <h3 className="font-display text-sm font-extrabold text-[#1C1C1C] px-1">
-              Choose Payment Method
+          {/* Payment Method Selector */}
+          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
+            <h3 className="font-display text-sm font-extrabold text-[#1C1C1C]">
+              Payment Method
             </h3>
 
             <button
               type="button"
-              disabled={placingMethod !== null}
-              onClick={() => void submitOrder('ONLINE')}
-              className="w-full min-h-[60px] rounded-2xl bg-[#E23744] text-white p-4 shadow-md shadow-[#E23744]/20 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform disabled:opacity-60"
+              onClick={() => setSelectedPaymentMethod('ONLINE')}
+              className={`w-full min-h-[56px] rounded-xl p-3 border flex items-center justify-between gap-3 transition-colors text-left ${
+                selectedPaymentMethod === 'ONLINE'
+                  ? 'border-[#E23744] bg-[#E23744]/5'
+                  : 'border-neutral-200 bg-white hover:border-neutral-300'
+              }`}
             >
-              <div className="flex items-center gap-3 text-left">
-                <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                  <CreditCard className="w-5 h-5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    selectedPaymentMethod === 'ONLINE'
+                      ? 'bg-[#E23744] text-white'
+                      : 'bg-neutral-100 text-neutral-600'
+                  }`}
+                >
+                  <CreditCard className="w-4 h-4" />
                 </div>
-                <div>
-                  <p className="font-display text-sm font-extrabold">
-                    {placingMethod === 'ONLINE'
-                      ? 'Processing UPI / Razorpay...'
-                      : 'Pay Online (UPI / GPay / PhonePe / Paytm)'}
+                <div className="min-w-0">
+                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] truncate">
+                    Pay Online (UPI / GPay / PhonePe / Paytm)
                   </p>
-                  <p className="text-[11px] text-white/85">
+                  <p className="text-[11px] text-neutral-500 truncate">
                     Instant Razorpay checkout · Zero extra convenience fee
                   </p>
                 </div>
               </div>
-              <span className="font-display text-base font-extrabold tabular-nums shrink-0">
-                ₹{toPay.toFixed(2)}
+              <span
+                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                  selectedPaymentMethod === 'ONLINE'
+                    ? 'border-[#E23744] bg-[#E23744] text-white'
+                    : 'border-neutral-300'
+                }`}
+              >
+                {selectedPaymentMethod === 'ONLINE' && <Check className="w-3 h-3 stroke-[3]" />}
               </span>
             </button>
 
             <button
               type="button"
-              disabled={placingMethod !== null}
-              onClick={() => void submitOrder('COD')}
-              className="w-full min-h-[60px] rounded-2xl bg-white border border-neutral-200 text-[#1C1C1C] p-4 shadow-xs flex items-center justify-between gap-3 active:scale-[0.99] transition-transform disabled:opacity-60"
+              onClick={() => setSelectedPaymentMethod('COD')}
+              className={`w-full min-h-[56px] rounded-xl p-3 border flex items-center justify-between gap-3 transition-colors text-left ${
+                selectedPaymentMethod === 'COD'
+                  ? 'border-[#24963F] bg-[#24963F]/5'
+                  : 'border-neutral-200 bg-white hover:border-neutral-300'
+              }`}
             >
-              <div className="flex items-center gap-3 text-left">
-                <div className="w-10 h-10 rounded-xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center shrink-0">
-                  <Banknote className="w-5 h-5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    selectedPaymentMethod === 'COD'
+                      ? 'bg-[#24963F] text-white'
+                      : 'bg-neutral-100 text-neutral-600'
+                  }`}
+                >
+                  <Banknote className="w-4 h-4" />
                 </div>
-                <div>
-                  <p className="font-display text-sm font-extrabold">
-                    {placingMethod === 'COD'
-                      ? 'Placing COD Order...'
-                      : 'Cash on Delivery (COD)'}
+                <div className="min-w-0">
+                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] truncate">
+                    Cash on Delivery (COD)
                   </p>
-                  <p className="text-[11px] text-neutral-500">
-                    1-tap order placement · Pay cash or UPI to rider at door
+                  <p className="text-[11px] text-neutral-500 truncate">
+                    Pay cash or UPI to rider at your doorstep
                   </p>
                 </div>
               </div>
-              <span className="font-display text-base font-extrabold tabular-nums shrink-0">
-                ₹{toPay.toFixed(2)}
+              <span
+                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                  selectedPaymentMethod === 'COD'
+                    ? 'border-[#24963F] bg-[#24963F] text-white'
+                    : 'border-neutral-300'
+                }`}
+              >
+                {selectedPaymentMethod === 'COD' && <Check className="w-3 h-3 stroke-[3]" />}
               </span>
             </button>
           </div>
+        </div>
+
+        {/* Sticky Solid White Bottom Checkout Bar */}
+        <div className="sticky bottom-0 z-10 bg-white border-t border-gray-200 px-4 py-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-neutral-500 leading-tight">
+              To Pay · {selectedPaymentMethod === 'ONLINE' ? 'Online' : 'COD'}
+            </p>
+            {loadingSettings && !settings ? (
+              <div className="h-6 w-20 rounded bg-neutral-200 animate-pulse mt-0.5" />
+            ) : (
+              <p className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums leading-tight">
+                ₹{toPay.toFixed(2)}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={placingMethod !== null}
+            onClick={() => void submitOrder(selectedPaymentMethod)}
+            className={`min-h-[48px] px-5 rounded-2xl text-white font-display text-sm font-extrabold shadow-md flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60 shrink-0 whitespace-nowrap ${
+              selectedPaymentMethod === 'COD'
+                ? 'bg-[#1BA672] shadow-[#1BA672]/25'
+                : 'bg-[#E23744] shadow-[#E23744]/25'
+            }`}
+          >
+            <span>
+              {placingMethod === 'ONLINE'
+                ? 'Processing...'
+                : placingMethod === 'COD'
+                  ? 'Placing Order...'
+                  : selectedPaymentMethod === 'COD'
+                    ? 'Place Order'
+                    : 'Proceed to Pay'}
+            </span>
+            <ChevronRight className="w-4 h-4 stroke-[2.75]" />
+          </button>
         </div>
       </div>
     </div>

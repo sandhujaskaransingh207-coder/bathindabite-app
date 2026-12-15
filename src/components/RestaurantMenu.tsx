@@ -1026,14 +1026,30 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       {/* Main Content Area */}
       <div className="bg-white">
         {loading && items.length === 0 ? (
-          <div className="px-4 py-4 space-y-4" aria-label="Loading menu">
-            <div className="h-5 w-32 rounded bg-neutral-200 animate-pulse" />
+          <div className="px-4 py-4 space-y-5" aria-label="Loading menu">
+            <div className="h-5 w-32 rounded-lg bg-neutral-200 animate-pulse" />
             <div className="flex gap-3 overflow-hidden">
               {[0, 1].map((idx) => (
                 <div
                   key={idx}
                   className="w-[240px] h-[220px] shrink-0 rounded-[18px] bg-neutral-200 animate-pulse"
                 />
+              ))}
+            </div>
+            <div className="space-y-4 pt-2">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start justify-between gap-4 pb-4 border-b border-neutral-100"
+                >
+                  <div className="flex-1 space-y-2">
+                    <div className="w-4 h-4 rounded bg-neutral-200 animate-pulse" />
+                    <div className="h-4 w-40 rounded bg-neutral-200 animate-pulse" />
+                    <div className="h-3.5 w-16 rounded bg-neutral-200 animate-pulse" />
+                    <div className="h-3 w-52 rounded bg-neutral-100 animate-pulse" />
+                  </div>
+                  <div className="w-28 h-28 rounded-2xl bg-neutral-200 animate-pulse shrink-0" />
+                </div>
               ))}
             </div>
           </div>
