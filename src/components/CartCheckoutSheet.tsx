@@ -3,9 +3,9 @@ import {
   AlertCircle,
   Banknote,
   Check,
+  ChevronUp,
   CreditCard,
   Heart,
-  Info,
   Lock,
   MapPin,
   Minus,
@@ -313,19 +313,22 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   );
   const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
 
-  const platformFee = computePlatformFee(itemTotal);
+  const basePlatformFee = computePlatformFee(itemTotal);
+  const platformGst = round2(basePlatformFee * PLATFORM_GST_RATE);
+  const platformFeeInclGst = round2(basePlatformFee + platformGst);
   const deliveryGst = round2(deliveryFee * DELIVERY_GST_RATE);
   const itemGst = round2(itemTotal * FOOD_GST_RATE);
-  const platformGst = round2(platformFee * PLATFORM_GST_RATE);
-  const totalGst = round2(deliveryGst + itemGst + platformGst);
-  const platformFeeWithGst = round2(platformFee + totalGst);
+  const restaurantAndDeliveryGst = round2(deliveryGst + itemGst);
+  const gstAndOtherChargesTotal = round2(
+    platformFeeInclGst + restaurantAndDeliveryGst
+  );
   const toPay = round2(
     itemTotal +
       groceryTotal +
       deliveryFee +
-      platformFeeWithGst +
-      groceryAddonFee +
-      deliveryTip
+      deliveryTip +
+      gstAndOtherChargesTotal +
+      groceryAddonFee
   );
 
   const handleIncrementGrocery = (itemId: string) => {
@@ -621,15 +624,18 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         : null;
 
       const finalDeliveryGst = round2(finalDeliveryFee * DELIVERY_GST_RATE);
+      const finalRestaurantAndDeliveryGst = round2(finalDeliveryGst + itemGst);
+      const finalGstAndOtherChargesTotal = round2(
+        platformFeeInclGst + finalRestaurantAndDeliveryGst
+      );
       const finalTotalGst = round2(finalDeliveryGst + itemGst + platformGst);
-      const finalPlatformFeeWithGst = round2(platformFee + finalTotalGst);
       const finalGrandTotal = round2(
         itemTotal +
           groceryTotal +
           finalDeliveryFee +
-          finalPlatformFeeWithGst +
-          groceryAddonFee +
-          deliveryTip
+          deliveryTip +
+          finalGstAndOtherChargesTotal +
+          groceryAddonFee
       );
 
       if (method === 'ONLINE' || method === 'Online') {
@@ -658,7 +664,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               food_subtotal: itemTotal,
               delivery_fee: finalDeliveryFee,
               distance_km: finalDistanceKm,
-              platform_fee: platformFee,
+              platform_fee: basePlatformFee,
               food_gst: itemGst,
               delivery_gst: finalDeliveryGst,
               platform_gst: platformGst,
@@ -725,7 +731,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           food_subtotal: itemTotal,
           delivery_fee: finalDeliveryFee,
           distance_km: finalDistanceKm,
-          platform_fee: platformFee,
+          platform_fee: basePlatformFee,
           food_gst: itemGst,
           delivery_gst: finalDeliveryGst,
           platform_gst: platformGst,
@@ -1156,36 +1162,18 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 )}
               </div>
 
-              {/* Platform Fee + GST with clickable info breakdown */}
-              <div>
-                <div className="flex items-center justify-between text-neutral-600">
-                  <div className="inline-flex items-center gap-1.5">
-                    <span>Platform Fee + GST</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowGstBreakdown((prev) => !prev)}
-                      aria-expanded={showGstBreakdown}
-                      aria-label={`Platform Fee: ₹${platformFee} | Delivery GST (5%): ₹${deliveryGst.toFixed(2)} | Item GST (5%): ₹${itemGst.toFixed(2)} | Platform GST (18%): ₹${platformGst.toFixed(2)}`}
-                      className="inline-flex items-center justify-center w-5 h-5 rounded-full text-neutral-400 hover:text-[#1C1C1C] hover:bg-neutral-100 transition-colors"
-                    >
-                      <Info className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                    ₹{platformFeeWithGst.toFixed(2)}
-                  </span>
-                </div>
-
-                {showGstBreakdown && (
-                  <div
-                    role="tooltip"
-                    className="mt-2 rounded-xl bg-[#1C1C1C] text-white px-3 py-2 text-[11px] font-medium leading-relaxed shadow-md tabular-nums"
-                  >
-                    Platform Fee: ₹{platformFee} | Delivery GST (5%): ₹
-                    {deliveryGst.toFixed(2)} | Item GST (5%): ₹{itemGst.toFixed(2)} |
-                    Platform GST (18%): ₹{platformGst.toFixed(2)}
-                  </div>
-                )}
+              {/* Tappable GST & Other Charges Row */}
+              <div className="flex items-center justify-between text-neutral-600">
+                <button
+                  type="button"
+                  onClick={() => setShowGstBreakdown(true)}
+                  className="text-left text-neutral-600 border-b border-dotted border-neutral-400 hover:text-[#1C1C1C] hover:border-[#1C1C1C] transition-colors pb-0.5"
+                >
+                  GST &amp; Other Charges
+                </button>
+                <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                  ₹{gstAndOtherChargesTotal.toFixed(2)}
+                </span>
               </div>
 
               <div className="pt-2.5 border-t border-dashed border-neutral-200 flex justify-between items-center">
@@ -1198,6 +1186,70 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               </div>
             </div>
           </div>
+
+          {showGstBreakdown && (
+            <div
+              className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-[1px] px-4"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowGstBreakdown(false);
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="GST & Other Charges breakdown"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[390px] rounded-2xl bg-white p-5 shadow-2xl border border-neutral-100 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-neutral-100">
+                  <h4 className="font-display text-base font-extrabold text-[#1C1C1C]">
+                    GST &amp; Other Charges
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowGstBreakdown(false)}
+                    aria-label="Close GST & Other Charges breakdown"
+                    className="w-7 h-7 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200 hover:text-[#1C1C1C] flex items-center justify-center transition-colors"
+                  >
+                    <ChevronUp className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-semibold text-[#1C1C1C]">
+                        Platform Fee
+                      </span>
+                      <span className="text-sm font-bold text-[#1C1C1C] tabular-nums shrink-0">
+                        ₹{platformFeeInclGst.toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-500 leading-relaxed mt-1">
+                      Inclusive of GST. This fee helps us operate and maintain BathindaBite
+                      platform
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-semibold text-[#1C1C1C]">
+                        Restaurant GST
+                      </span>
+                      <span className="text-sm font-bold text-[#1C1C1C] tabular-nums shrink-0">
+                        ₹{restaurantAndDeliveryGst.toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-500 leading-relaxed mt-1">
+                      BathindaBite plays no role in govt. or restaurant related taxes &amp;
+                      charges
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Doorstep Map Picker & Auto-Filled Checkout Form */}
           <div className="rounded-2xl bg-white p-4 shadow-xs space-y-3.5">
