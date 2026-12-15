@@ -1,5 +1,5 @@
 import { BATHINDA_LOCALITIES } from '../data/bathindaData';
-import { LocationData } from '../types';
+import { AppSettings, LocationData } from '../types';
 
 const LOCATION_STORAGE_KEY = 'bathindabite_location_v1';
 
@@ -299,11 +299,25 @@ export function calculateHaversineKm(
   return R * c;
 }
 
-export function computeTieredDeliveryFee(distanceKm: number): number {
-  if (!Number.isFinite(distanceKm) || distanceKm <= 3) {
-    return 30;
-  }
-  return Math.round(30 + (distanceKm - 3) * 9.5);
+export function computeTieredDeliveryFee(
+  distanceKm: number,
+  settings?: Pick<
+    AppSettings,
+    'base_delivery_fee' | 'base_delivery_km' | 'extra_per_km_fee' | 'rain_surge_fee'
+  > | null
+): number {
+  const baseDeliveryFee = settings?.base_delivery_fee ?? 30;
+  const baseDeliveryKm = settings?.base_delivery_km ?? 3;
+  const extraPerKmFee = settings?.extra_per_km_fee ?? 8;
+  const rainSurge = settings?.rain_surge_fee ?? 0;
+
+  const safeDistance = Number.isFinite(distanceKm) ? Math.max(0, distanceKm) : 0;
+  const standardFee =
+    safeDistance <= baseDeliveryKm
+      ? baseDeliveryFee
+      : Math.round(baseDeliveryFee + (safeDistance - baseDeliveryKm) * extraPerKmFee);
+
+  return standardFee + rainSurge;
 }
 
 export function estimateRoadDistanceKmFallback(

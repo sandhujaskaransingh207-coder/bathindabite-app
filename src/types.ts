@@ -217,4 +217,8 @@ export interface AppSettings {
   order_threshold?: number | null;
   platform_fee_small?: number | null;
   platform_fee_large?: number | null;
+  base_delivery_fee?: number | null;
+  base_delivery_km?: number | null;
+  extra_per_km_fee?: number | null;
+  rain_surge_fee?: number | null;
 }

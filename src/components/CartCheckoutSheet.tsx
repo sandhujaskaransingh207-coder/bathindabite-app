@@ -180,16 +180,6 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       location?.longitude ?? session.customer_lng ?? initialFallbackCoords.lng
     )
   );
-  const [deliveryFee, setDeliveryFee] = useState<number>(() =>
-    computeTieredDeliveryFee(
-      estimateRoadDistanceKmFallback(
-        restLat,
-        restLng,
-        location?.latitude ?? session.customer_lat ?? initialFallbackCoords.lat,
-        location?.longitude ?? session.customer_lng ?? initialFallbackCoords.lng
-      )
-    )
-  );
 
   useEffect(() => {
     const justOpened = isOpen && !wasOpenRef.current;
@@ -237,7 +227,6 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
     const estKm = estimateRoadDistanceKmFallback(restLat, restLng, pinLat, pinLng);
     setDistanceKm(estKm);
-    setDeliveryFee(computeTieredDeliveryFee(estKm));
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -250,7 +239,6 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       ).then((res) => {
         if (!controller.signal.aborted) {
           setDistanceKm(res.distanceKm);
-          setDeliveryFee(res.deliveryFee);
         }
       });
     }, 280);
@@ -327,6 +315,16 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     selectedGroceryEntries.reduce((sum, entry) => sum + entry.item.price * entry.qty, 0)
   );
   const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
+
+  const baseDeliveryFee = settings?.base_delivery_fee ?? 30;
+  const baseDeliveryKm = settings?.base_delivery_km ?? 3;
+  const extraPerKmFee = settings?.extra_per_km_fee ?? 8;
+  const rainSurge = settings?.rain_surge_fee ?? 0;
+  const standardDeliveryFee =
+    distanceKm <= baseDeliveryKm
+      ? baseDeliveryFee
+      : Math.round(baseDeliveryFee + (distanceKm - baseDeliveryKm) * extraPerKmFee);
+  const deliveryFee = round2(standardDeliveryFee + rainSurge);
 
   const basePlatformFee =
     itemTotal < (settings?.order_threshold ?? 130)
@@ -581,7 +579,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
       const estKm = estimateRoadDistanceKmFallback(restLat, restLng, finalLat, finalLng);
       finalDistanceKm = estKm;
-      finalDeliveryFee = computeTieredDeliveryFee(estKm);
+      finalDeliveryFee = computeTieredDeliveryFee(estKm, settings);
     }
 
     const instructionsCombined = [...selectedPills, customNote.trim()]
@@ -1137,12 +1135,19 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               )}
 
               <div className="flex items-center justify-between text-neutral-600 gap-2">
-                <span className="truncate">
-                  Delivery Fee |{' '}
-                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                    {distanceKm.toFixed(1)} km
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="whitespace-nowrap">
+                    Delivery Fee |{' '}
+                    <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                      {distanceKm.toFixed(1)} km
+                    </span>
                   </span>
-                </span>
+                  {rainSurge > 0 && (
+                    <span className="inline-flex items-center rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 whitespace-nowrap tabular-nums">
+                      🌧️ Incl. ₹{formatCurrencyValue(rainSurge)} Rain Surge
+                    </span>
+                  )}
+                </div>
                 <span className="font-semibold text-[#1C1C1C] tabular-nums shrink-0">
                   ₹{formatCurrencyValue(deliveryFee)}
                 </span>

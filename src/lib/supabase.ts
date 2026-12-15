@@ -2042,7 +2042,9 @@ export async function fetchAppSettings(): Promise<AppSettings | null> {
   try {
     const { data, error } = await supabase
       .from('app_settings')
-      .select('id, order_threshold, platform_fee_small, platform_fee_large')
+      .select(
+        'id, order_threshold, platform_fee_small, platform_fee_large, base_delivery_fee, base_delivery_km, extra_per_km_fee, rain_surge_fee'
+      )
       .eq('id', 1)
       .maybeSingle();
 
@@ -2061,6 +2063,10 @@ export async function fetchAppSettings(): Promise<AppSettings | null> {
       order_threshold: parseNullableNumber(data.order_threshold),
       platform_fee_small: parseNullableNumber(data.platform_fee_small),
       platform_fee_large: parseNullableNumber(data.platform_fee_large),
+      base_delivery_fee: parseNullableNumber(data.base_delivery_fee),
+      base_delivery_km: parseNullableNumber(data.base_delivery_km),
+      extra_per_km_fee: parseNullableNumber(data.extra_per_km_fee),
+      rain_surge_fee: parseNullableNumber(data.rain_surge_fee),
     };
   } catch {
     return null;

@@ -194,6 +194,10 @@ create table if not exists public.app_settings (
   order_threshold numeric(10,2) not null default 130,
   platform_fee_small numeric(10,2) not null default 12,
   platform_fee_large numeric(10,2) not null default 12,
+  base_delivery_fee numeric(10,2) not null default 30,
+  base_delivery_km numeric(10,2) not null default 3,
+  extra_per_km_fee numeric(10,2) not null default 8,
+  rain_surge_fee numeric(10,2) not null default 0,
   updated_at timestamptz not null default now()
 );
 
