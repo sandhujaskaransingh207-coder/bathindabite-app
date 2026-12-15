@@ -5,6 +5,7 @@ import {
   Check,
   CreditCard,
   Heart,
+  Info,
   Lock,
   MapPin,
   Minus,
@@ -17,8 +18,11 @@ import {
 import {
   BATHINDA_LOCALITIES,
   computePlatformFee,
+  DELIVERY_GST_RATE,
+  FOOD_GST_RATE,
   GROCERY_ADDON_FEE,
   MAX_GROCERY_ITEMS,
+  PLATFORM_GST_RATE,
   QUICK_INSTRUCTIONS,
 } from '../data/bathindaData';
 import {
@@ -152,6 +156,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [showTipSelector, setShowTipSelector] = useState<boolean>(false);
   const [isOtherTipMode, setIsOtherTipMode] = useState<boolean>(false);
   const [customTipInput, setCustomTipInput] = useState<string>('');
+  const [showGstBreakdown, setShowGstBreakdown] = useState<boolean>(false);
   const [placingMethod, setPlacingMethod] = useState<PaymentMethod | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
@@ -190,6 +195,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
     if (justOpened) {
       setErrorInfo(null);
+      setShowGstBreakdown(false);
       setPinStatusNote(null);
       needsGeocodeRef.current = false;
       setCustomerName(session.name || 'Bathinda Foodie');
@@ -308,11 +314,16 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
 
   const platformFee = computePlatformFee(itemTotal);
-  const grandTotal = round2(
+  const deliveryGst = round2(deliveryFee * DELIVERY_GST_RATE);
+  const itemGst = round2(itemTotal * FOOD_GST_RATE);
+  const platformGst = round2(platformFee * PLATFORM_GST_RATE);
+  const totalGst = round2(deliveryGst + itemGst + platformGst);
+  const platformFeeWithGst = round2(platformFee + totalGst);
+  const toPay = round2(
     itemTotal +
       groceryTotal +
       deliveryFee +
-      platformFee +
+      platformFeeWithGst +
       groceryAddonFee +
       deliveryTip
   );
@@ -609,11 +620,14 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         ? restaurant.paired_grocery_store_id || null
         : null;
 
+      const finalDeliveryGst = round2(finalDeliveryFee * DELIVERY_GST_RATE);
+      const finalTotalGst = round2(finalDeliveryGst + itemGst + platformGst);
+      const finalPlatformFeeWithGst = round2(platformFee + finalTotalGst);
       const finalGrandTotal = round2(
         itemTotal +
           groceryTotal +
           finalDeliveryFee +
-          platformFee +
+          finalPlatformFeeWithGst +
           groceryAddonFee +
           deliveryTip
       );
@@ -645,10 +659,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               delivery_fee: finalDeliveryFee,
               distance_km: finalDistanceKm,
               platform_fee: platformFee,
-              food_gst: 0,
-              delivery_gst: 0,
-              platform_gst: 0,
-              total_gst: 0,
+              food_gst: itemGst,
+              delivery_gst: finalDeliveryGst,
+              platform_gst: platformGst,
+              total_gst: finalTotalGst,
               delivery_tip: deliveryTip,
               grocery_store_id: groceryStoreId,
               grocery_items: groceryOrderItems,
@@ -712,10 +726,10 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           delivery_fee: finalDeliveryFee,
           distance_km: finalDistanceKm,
           platform_fee: platformFee,
-          food_gst: 0,
-          delivery_gst: 0,
-          platform_gst: 0,
-          total_gst: 0,
+          food_gst: itemGst,
+          delivery_gst: finalDeliveryGst,
+          platform_gst: platformGst,
+          total_gst: finalTotalGst,
           delivery_tip: deliveryTip,
           grocery_store_id: groceryStoreId,
           grocery_items: groceryOrderItems,
@@ -1142,12 +1156,36 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 )}
               </div>
 
-              {/* Platform Fee */}
-              <div className="flex items-center justify-between text-neutral-600">
-                <span>Platform Fee</span>
-                <span className="font-semibold text-[#1C1C1C] tabular-nums">
-                  ₹{formatCurrencyValue(platformFee)}
-                </span>
+              {/* Platform Fee + GST with clickable info breakdown */}
+              <div>
+                <div className="flex items-center justify-between text-neutral-600">
+                  <div className="inline-flex items-center gap-1.5">
+                    <span>Platform Fee + GST</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowGstBreakdown((prev) => !prev)}
+                      aria-expanded={showGstBreakdown}
+                      aria-label={`Platform Fee: ₹${platformFee} | Delivery GST (5%): ₹${deliveryGst.toFixed(2)} | Item GST (5%): ₹${itemGst.toFixed(2)} | Platform GST (18%): ₹${platformGst.toFixed(2)}`}
+                      className="inline-flex items-center justify-center w-5 h-5 rounded-full text-neutral-400 hover:text-[#1C1C1C] hover:bg-neutral-100 transition-colors"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <span className="font-semibold text-[#1C1C1C] tabular-nums">
+                    ₹{platformFeeWithGst.toFixed(2)}
+                  </span>
+                </div>
+
+                {showGstBreakdown && (
+                  <div
+                    role="tooltip"
+                    className="mt-2 rounded-xl bg-[#1C1C1C] text-white px-3 py-2 text-[11px] font-medium leading-relaxed shadow-md tabular-nums"
+                  >
+                    Platform Fee: ₹{platformFee} | Delivery GST (5%): ₹
+                    {deliveryGst.toFixed(2)} | Item GST (5%): ₹{itemGst.toFixed(2)} |
+                    Platform GST (18%): ₹{platformGst.toFixed(2)}
+                  </div>
+                )}
               </div>
 
               <div className="pt-2.5 border-t border-dashed border-neutral-200 flex justify-between items-center">
@@ -1155,7 +1193,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   To Pay
                 </span>
                 <span className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums">
-                  ₹{formatCurrencyValue(grandTotal)}
+                  ₹{toPay.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -1380,7 +1418,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 </div>
               </div>
               <span className="font-display text-base font-extrabold tabular-nums shrink-0">
-                ₹{formatCurrencyValue(grandTotal)}
+                ₹{toPay.toFixed(2)}
               </span>
             </button>
 
@@ -1406,7 +1444,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 </div>
               </div>
               <span className="font-display text-base font-extrabold tabular-nums shrink-0">
-                ₹{formatCurrencyValue(grandTotal)}
+                ₹{toPay.toFixed(2)}
               </span>
             </button>
           </div>
