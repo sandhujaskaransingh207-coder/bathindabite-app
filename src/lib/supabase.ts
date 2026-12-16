@@ -33,7 +33,7 @@ const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
 const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
 const LOCAL_ITEM_ORDER_COUNTS_KEY = 'bathindabite_local_item_order_counts_v1';
-const LOCAL_MENU_CACHE_KEY = 'bathindabite_menu_cache_v1';
+const LOCAL_MENU_CACHE_KEY = 'bathindabite_menu_cache_v2';
 const LOCAL_APP_SETTINGS_KEY = 'bathindabite_app_settings_v1';
 const MAX_CACHED_MENUS = 12;
 const MOCK_RESTAURANT_IDS = new Set(SAMPLE_RESTAURANTS.map((r) => r.id));
@@ -690,12 +690,15 @@ export async function fetchGroceryItems(
 }
 
 function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
-  const rawImage =
+  const rawImageUrl =
+    typeof row.image_url === 'string' && row.image_url.trim()
+      ? row.image_url.trim()
+      : '';
+  const rawLegacyImage =
     typeof row.image === 'string' && row.image.trim()
       ? row.image.trim()
-      : typeof row.image_url === 'string' && row.image_url.trim()
-        ? row.image_url.trim()
-        : '';
+      : '';
+  const rawImage = rawImageUrl || rawLegacyImage;
   const isAvailable =
     row.is_available !== undefined && row.is_available !== null
       ? Boolean(row.is_available)
@@ -774,8 +777,10 @@ const MENU_ITEM_FULL_COLUMNS = [
   'app_price',
   'discount_price',
   'other_app_price',
+  'image_url',
   'image',
   'is_available',
+  'in_stock',
   'is_veg',
   'category',
   'is_recommended',
@@ -783,11 +788,15 @@ const MENU_ITEM_FULL_COLUMNS = [
 ];
 
 const OPTIONAL_MENU_ITEM_COLUMNS = [
+  'image',
+  'is_available',
+  'in_stock',
   'is_recommended',
   'order_count',
   'other_app_price',
   'discount_price',
   'app_price',
+  'image_url',
 ];
 
 type PostgrestErrorShape = {
@@ -812,7 +821,7 @@ async function executeMenuItemsQuery(
   let lastRows: Record<string, unknown>[] | null = null;
   let lastError: PostgrestErrorShape | null = null;
 
-  for (let attempt = 0; attempt < 7; attempt += 1) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
     const selectClause = joinRestaurants
       ? `${columns.join(', ')}, restaurants(id, name)`
       : columns.join(', ');
@@ -1187,6 +1196,9 @@ type OrderLifecycleMeta = Partial<
     | 'rider_assigned_at'
     | 'handed_over_at'
     | 'delivered_at'
+    | 'delivery_fee'
+    | 'distance_km'
+    | 'rider_payout'
     | 'food_subtotal'
     | 'food_gst'
     | 'delivery_gst'
@@ -1227,12 +1239,16 @@ function saveOrderMeta(keys: string[], patch: OrderLifecycleMeta) {
 function extractMissingColumnName(error: { message?: string; details?: string | null; hint?: string | null } | null): string | null {
   if (!error) return null;
   const text = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
-  const pgrstMatch = text.match(/['"]([a-zA-Z0-9_]+)['"]\s+column/i) || text.match(/column\s+['"]?([a-zA-Z0-9_]+)['"]?/i);
+  const pgrstMatch =
+    text.match(/['"]([a-zA-Z0-9_]+)['"]\s+column/i) ||
+    text.match(/column\s+[a-zA-Z0-9_]+\.['"]?([a-zA-Z0-9_]+)['"]?/i) ||
+    text.match(/column\s+['"]?([a-zA-Z0-9_]+)['"]?/i);
   if (pgrstMatch?.[1]) return pgrstMatch[1];
   return null;
 }
 
 const OPTIONAL_ORDER_COLUMNS = [
+  'rider_payout',
   'food_subtotal',
   'food_gst',
   'delivery_gst',
@@ -1282,6 +1298,7 @@ export async function createOrder(
     items_json: normalizedItems,
     items: normalizedItems,
     distance_km: payload.distance_km ?? null,
+    rider_payout: payload.rider_payout ?? payload.delivery_fee,
     delivery_tip: payload.delivery_tip ?? 0,
     grocery_store_id: payload.grocery_store_id ?? null,
     grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
@@ -1323,6 +1340,7 @@ export async function createOrder(
       food_subtotal: payload.food_subtotal ?? payload.item_total,
       delivery_fee: payload.delivery_fee,
       distance_km: payload.distance_km ?? null,
+      rider_payout: payload.rider_payout ?? payload.delivery_fee,
       platform_fee: payload.platform_fee,
       food_gst: payload.food_gst ?? 0,
       delivery_gst: payload.delivery_gst ?? 0,
@@ -1370,6 +1388,7 @@ export async function createOrder(
           'item_total',
           'food_subtotal',
           'delivery_fee',
+          'rider_payout',
           'platform_fee',
           'food_gst',
           'delivery_gst',
@@ -1428,6 +1447,9 @@ export async function createOrder(
       restaurant_address: payload.restaurant_address ?? null,
       restaurant_lat: payload.restaurant_lat ?? null,
       restaurant_lng: payload.restaurant_lng ?? null,
+      delivery_fee: payload.delivery_fee,
+      distance_km: payload.distance_km ?? null,
+      rider_payout: payload.rider_payout ?? payload.delivery_fee,
       food_subtotal: payload.food_subtotal ?? payload.item_total,
       food_gst: payload.food_gst,
       delivery_gst: payload.delivery_gst,
@@ -1445,6 +1467,9 @@ export async function createOrder(
   writeLocalOrders([fallbackOrder, ...current]);
   saveOrderMeta([fallbackOrder.id, generatedOrderId], {
     pickup_pin: pickupPin,
+    delivery_fee: payload.delivery_fee,
+    distance_km: payload.distance_km ?? null,
+    rider_payout: payload.rider_payout ?? payload.delivery_fee,
     food_subtotal: payload.food_subtotal ?? payload.item_total,
     food_gst: payload.food_gst,
     delivery_gst: payload.delivery_gst,
@@ -1605,6 +1630,21 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     grocery_total: Number(row.grocery_total ?? 0),
     grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
     grocery_picked_up: Boolean(row.grocery_picked_up),
+    delivery_fee:
+      row.delivery_fee != null && Number.isFinite(Number(row.delivery_fee))
+        ? Number(row.delivery_fee)
+        : meta.delivery_fee ?? 0,
+    distance_km:
+      row.distance_km != null && Number.isFinite(Number(row.distance_km))
+        ? Number(row.distance_km)
+        : meta.distance_km ?? null,
+    rider_payout:
+      row.rider_payout != null && Number.isFinite(Number(row.rider_payout))
+        ? Number(row.rider_payout)
+        : meta.rider_payout ??
+          (row.delivery_fee != null && Number.isFinite(Number(row.delivery_fee))
+            ? Number(row.delivery_fee)
+            : meta.delivery_fee ?? 0),
     food_subtotal:
       row.food_subtotal != null && Number.isFinite(Number(row.food_subtotal))
         ? Number(row.food_subtotal)

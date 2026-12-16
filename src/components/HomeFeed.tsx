@@ -81,6 +81,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   const [pastOrders, setPastOrders] = useState<Order[]>([]);
   const [liveReorderItemsMap, setLiveReorderItemsMap] = useState<Record<string, MenuItem>>({});
   const [showDemoReorder, setShowDemoReorder] = useState(false);
+  const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
   const [activeFilters, setActiveFilters] = useState<Record<FilterKey, boolean>>({
     pure_veg: false,
     open_now: false,
@@ -582,7 +583,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             {reorderCards.map((card) => {
               const qty = getCartQty(card.item.id);
               const disabled = card.isOutOfStock || card.isRestaurantClosed;
-              const dishImg = card.item.image || card.item.image_url;
+              const dishImg = (card.item.image_url || card.item.image || '').trim();
+              const dishImgFailKey = `reorder::${card.item.id}::${dishImg}`;
+              const showDishImg = Boolean(dishImg) && !failedImageKeys[dishImgFailKey];
 
               return (
                 <div
@@ -613,13 +616,19 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                     </div>
 
                     <div className="w-14 h-14 rounded-xl bg-neutral-100 overflow-hidden shrink-0 border border-neutral-200/60">
-                      {dishImg ? (
+                      {showDishImg ? (
                         <img
                           src={dishImg}
                           alt={card.item.name}
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImageKeys((prev) => ({
+                              ...prev,
+                              [dishImgFailKey]: true,
+                            }))
+                          }
                           className={`w-full h-full object-cover ${
                             card.isOutOfStock ? 'grayscale opacity-60' : ''
                           }`}
@@ -899,7 +908,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                     dishRestaurant?.name || dish.restaurant_name || 'Bathinda Kitchen';
                   const sellingPrice = getItemSellingPrice(dish);
                   const { otherMin } = getMenuItemPriceMetrics(dish);
-                  const dishImage = dish.image || dish.image_url;
+                  const dishImage = (dish.image_url || dish.image || '').trim();
+                  const catDishFailKey = `cat::${dish.id}::${dishImage}`;
+                  const showCatDishImg = Boolean(dishImage) && !failedImageKeys[catDishFailKey];
                   const qty = getCartQty(dish.id);
                   const isClosed = dishRestaurant ? !dishRestaurant.is_open : false;
                   const isUnavailable = dish.is_available === false || !dish.in_stock;
@@ -967,13 +978,19 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           onClick={() => onSelectRestaurant(targetRestaurant)}
                           className="w-20 h-20 rounded-xl overflow-hidden bg-neutral-100 border border-neutral-200/70 cursor-pointer"
                         >
-                          {dishImage ? (
+                          {showCatDishImg ? (
                             <img
                               src={dishImage}
                               alt={dish.name}
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedImageKeys((prev) => ({
+                                  ...prev,
+                                  [catDishFailKey]: true,
+                                }))
+                              }
                               className="w-full h-full object-cover"
                             />
                           ) : (

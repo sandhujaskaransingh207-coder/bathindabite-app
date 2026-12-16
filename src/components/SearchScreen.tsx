@@ -44,6 +44,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [liveDishes, setLiveDishes] = useState<MenuItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
   const requestSeqRef = useRef(0);
 
   const restaurantMap = useMemo(() => {
@@ -111,7 +112,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
       name: dish.restaurant_name || 'Bathinda Kitchen',
       locality: 'Bathinda',
       cuisines: [],
-      image_url: dish.image || dish.image_url || '',
+      image_url: (dish.image_url || dish.image || '').trim(),
       is_open: true,
       rating: 4.3,
       delivery_time: '25-30 mins',
@@ -201,13 +202,19 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                       onClick={() => onSelectRestaurant(rest)}
                       className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-95 transition-transform"
                     >
-                      {rest.image_url ? (
+                      {rest.image_url && !failedImageKeys[`rest::${rest.id}::${rest.image_url}`] ? (
                         <img
                           src={rest.image_url}
                           alt={rest.name}
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImageKeys((prev) => ({
+                              ...prev,
+                              [`rest::${rest.id}::${rest.image_url}`]: true,
+                            }))
+                          }
                           className="w-16 h-16 rounded-xl object-cover shrink-0 bg-neutral-100"
                         />
                       ) : (
@@ -279,7 +286,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                     const isClosed = rest ? !rest.is_open : false;
                     const sellingPrice = getItemSellingPrice(dish);
                     const { otherMin } = getMenuItemPriceMetrics(dish);
-                    const dishImage = dish.image || dish.image_url;
+                    const dishImage = (dish.image_url || dish.image || '').trim();
+                    const dishImageFailKey = `dish::${dish.id}::${dishImage}`;
+                    const showDishImage = Boolean(dishImage) && !failedImageKeys[dishImageFailKey];
 
                     return (
                       <div
@@ -315,13 +324,19 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                         </div>
 
                         <div className="shrink-0 flex flex-col items-center gap-1.5">
-                          {dishImage ? (
+                          {showDishImage ? (
                             <img
                               src={dishImage}
                               alt={dish.name}
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedImageKeys((prev) => ({
+                                  ...prev,
+                                  [dishImageFailKey]: true,
+                                }))
+                              }
                               className="w-16 h-16 rounded-xl object-cover bg-neutral-100"
                             />
                           ) : (

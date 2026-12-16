@@ -348,7 +348,7 @@ export const RiderApp: React.FC<RiderAppProps> = ({
                     </p>
                     <p className="text-xs text-neutral-500 pl-5">
                       Drop: {order.locality} · {order.items_json.length} items · Earning ₹
-                      {order.delivery_fee + (order.delivery_tip ?? 0)}
+                      {(order.rider_payout ?? order.delivery_fee) + (order.delivery_tip ?? 0)}
                     </p>
                   </div>
 

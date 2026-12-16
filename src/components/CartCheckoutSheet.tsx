@@ -682,7 +682,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     let finalLat = pinLat;
     let finalLng = pinLng;
     let finalLocality = locality;
-    let finalDistanceKm = distanceKm;
+    let finalDistanceKm = Number(distanceKm.toFixed(1));
     let finalDeliveryFee = deliveryFee;
 
     // If the user typed a manual address/landmark and hasn't had it geocoded yet, geocode it before saving
@@ -699,9 +699,9 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       setLocality(finalLocality);
       needsGeocodeRef.current = false;
 
-      const estKm = estimateRoadDistanceKmFallback(restLat, restLng, finalLat, finalLng);
-      finalDistanceKm = estKm;
-      finalDeliveryFee = computeTieredDeliveryFee(estKm, settings);
+      const driveRes = await calculateDrivingDistanceAndFee(restLat, restLng, finalLat, finalLng);
+      finalDistanceKm = Number(driveRes.distanceKm.toFixed(1));
+      finalDeliveryFee = round2(computeTieredDeliveryFee(finalDistanceKm, settings));
     }
 
     const instructionsCombined = [...selectedPills, customNote.trim()]
@@ -802,6 +802,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               food_subtotal: itemTotal,
               delivery_fee: finalDeliveryFee,
               distance_km: finalDistanceKm,
+              rider_payout: finalDeliveryFee,
               platform_fee: basePlatformFee,
               food_gst: itemGst,
               delivery_gst: finalDeliveryGst,
@@ -869,6 +870,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           food_subtotal: itemTotal,
           delivery_fee: finalDeliveryFee,
           distance_km: finalDistanceKm,
+          rider_payout: finalDeliveryFee,
           platform_fee: basePlatformFee,
           food_gst: itemGst,
           delivery_gst: finalDeliveryGst,

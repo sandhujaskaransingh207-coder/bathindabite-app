@@ -74,6 +74,7 @@ create table if not exists public.orders (
   food_subtotal numeric(10,2),
   delivery_fee numeric(10,2) not null default 30,
   distance_km double precision,
+  rider_payout numeric(10,2),
   platform_fee numeric(10,2) not null default 15,
   food_gst numeric(10,2) not null default 0,
   delivery_gst numeric(10,2) not null default 0,
@@ -141,6 +142,7 @@ alter table public.orders add column if not exists food_gst numeric(10,2);
 alter table public.orders add column if not exists delivery_gst numeric(10,2);
 alter table public.orders add column if not exists platform_gst numeric(10,2);
 alter table public.orders add column if not exists total_gst numeric(10,2);
+alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.orders alter column item_total type numeric(10,2);
 alter table public.orders alter column delivery_fee type numeric(10,2);
 alter table public.orders alter column platform_fee type numeric(10,2);

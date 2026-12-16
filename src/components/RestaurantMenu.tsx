@@ -44,7 +44,6 @@ interface RestaurantMenuProps {
 }
 
 const RECOMMENDED_SECTION_TITLE = '⭐ Recommended & Bestsellers';
-const FALLBACK_DISH_PHOTO = '/src/assets/images/bathinda_tandoori_platter_1796725776300.jpg';
 const CATEGORY_ORDER = [
   'Veg Main Course',
   'Non Veg Main Course',
@@ -93,6 +92,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [offerIndex, setOfferIndex] = useState(0);
+  const [failedDishImages, setFailedDishImages] = useState<Record<string, boolean>>({});
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,6 +110,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setValueSectionOpen(true);
     setLogoError(false);
     setOfferIndex(0);
+    setFailedDishImages({});
   }, [restaurant.id]);
 
   useEffect(() => {
@@ -176,7 +177,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   // Top Picks horizontal 2-column photo cards (width 240px, height 220px)
   const topPicks = useMemo(() => {
     const withPhotos = baseFilteredItems.filter((item) =>
-      Boolean(item.image || item.image_url)
+      Boolean((item.image_url || item.image || '').trim())
     );
     const pool = withPhotos.length >= 2 ? withPhotos : baseFilteredItems;
     return [...pool]
@@ -573,7 +574,9 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     const appPrice = getCustomerAppPrice(item);
     const sellingPrice = getItemSellingPrice(item);
     const { otherMin } = getMenuItemPriceMetrics(item);
-    const dishImage = item.image || item.image_url;
+    const dishImage = (item.image_url || item.image || '').trim();
+    const dishImageFailKey = `${item.id}::${dishImage}`;
+    const showDishImage = Boolean(dishImage) && !failedDishImages[dishImageFailKey];
     const hasRestaurantDiscount =
       item.discount_price != null &&
       item.discount_price > 0 &&
@@ -666,13 +669,16 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
         </div>
 
         <div className="shrink-0 flex flex-col items-center pb-3 relative">
-          {dishImage ? (
+          {showDishImage ? (
             <img
               src={dishImage}
               alt={item.name}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
+              onError={() =>
+                setFailedDishImages((prev) => ({ ...prev, [dishImageFailKey]: true }))
+              }
               className={`w-[106px] h-[106px] rounded-2xl object-cover shadow-xs bg-neutral-100 ${
                 !canOrder ? 'grayscale opacity-65' : ''
               }`}
@@ -1153,8 +1159,10 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                     const appPrice = getCustomerAppPrice(item);
                     const sellingPrice = getItemSellingPrice(item);
                     const { otherMin } = getMenuItemPriceMetrics(item);
-                    const cardPhoto =
-                      item.image || item.image_url || restaurant.image_url || FALLBACK_DISH_PHOTO;
+                    const cardPhoto = (item.image_url || item.image || '').trim();
+                    const cardPhotoFailKey = `${item.id}::${cardPhoto}`;
+                    const showCardPhoto =
+                      Boolean(cardPhoto) && !failedDishImages[cardPhotoFailKey];
                     const strikePrice =
                       item.discount_price != null &&
                       item.discount_price > 0 &&
@@ -1169,16 +1177,32 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                         key={`top-pick-card-${item.id}`}
                         className="w-[240px] h-[220px] rounded-[18px] shrink-0 snap-start relative overflow-hidden bg-neutral-900 shadow-sm"
                       >
-                        <img
-                          src={cardPhoto}
-                          alt={item.name}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className={`w-full h-full object-cover ${
-                            !canOrder ? 'grayscale opacity-65' : ''
-                          }`}
-                        />
+                        {showCardPhoto ? (
+                          <img
+                            src={cardPhoto}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedDishImages((prev) => ({
+                                ...prev,
+                                [cardPhotoFailKey]: true,
+                              }))
+                            }
+                            className={`w-full h-full object-cover ${
+                              !canOrder ? 'grayscale opacity-65' : ''
+                            }`}
+                          />
+                        ) : (
+                          <div
+                            className={`w-full h-full bg-neutral-800 flex items-center justify-center pb-14 text-white/35 ${
+                              !canOrder ? 'grayscale opacity-65' : ''
+                            }`}
+                          >
+                            <Utensils className="w-10 h-10" />
+                          </div>
+                        )}
 
                         {/* Dark Bottom Gradient Overlay */}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/10" />
@@ -1265,11 +1289,10 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                         const appPrice = getCustomerAppPrice(item);
                         const sellingPrice = getItemSellingPrice(item);
                         const { otherMin } = getMenuItemPriceMetrics(item);
-                        const dealPhoto =
-                          item.image ||
-                          item.image_url ||
-                          restaurant.image_url ||
-                          FALLBACK_DISH_PHOTO;
+                        const dealPhoto = (item.image_url || item.image || '').trim();
+                        const dealPhotoFailKey = `${item.id}::${dealPhoto}`;
+                        const showDealPhoto =
+                          Boolean(dealPhoto) && !failedDishImages[dealPhotoFailKey];
                         const strikePrice =
                           item.discount_price != null &&
                           item.discount_price > 0 &&
@@ -1286,16 +1309,32 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                           >
                             <div>
                               <div className="relative h-[108px] w-full bg-neutral-100">
-                                <img
-                                  src={dealPhoto}
-                                  alt={item.name}
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                  className={`w-full h-full object-cover ${
-                                    !canOrder ? 'grayscale opacity-65' : ''
-                                  }`}
-                                />
+                                {showDealPhoto ? (
+                                  <img
+                                    src={dealPhoto}
+                                    alt={item.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedDishImages((prev) => ({
+                                        ...prev,
+                                        [dealPhotoFailKey]: true,
+                                      }))
+                                    }
+                                    className={`w-full h-full object-cover ${
+                                      !canOrder ? 'grayscale opacity-65' : ''
+                                    }`}
+                                  />
+                                ) : (
+                                  <div
+                                    className={`w-full h-full bg-[#F2F3F5] flex items-center justify-center text-neutral-400 ${
+                                      !canOrder ? 'grayscale opacity-65' : ''
+                                    }`}
+                                  >
+                                    <Utensils className="w-7 h-7" />
+                                  </div>
+                                )}
                                 <div className="absolute top-2 left-2 bg-white rounded-[4px] p-0.5 shadow-xs">
                                   <VegBadge isVeg={item.is_veg} size="sm" />
                                 </div>

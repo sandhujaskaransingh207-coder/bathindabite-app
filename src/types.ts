@@ -141,6 +141,7 @@ export interface Order {
   food_subtotal?: number;
   delivery_fee: number;
   distance_km?: number | null;
+  rider_payout?: number;
   platform_fee: number;
   food_gst?: number;
   delivery_gst?: number;
