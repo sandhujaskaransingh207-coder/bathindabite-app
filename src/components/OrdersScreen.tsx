@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
+import { isRestaurantOpen } from '../lib/restaurantAvailability';
 import {
   BATHINDA_CENTER,
   calculateHaversineKm,
@@ -863,7 +864,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
         {/* 1-Tap Reorder Button on Past Orders */}
         {!isActiveCard && order.items_json.length > 0 && onReorderItems && (() => {
           const restMeta = restaurantLookup.get(order.restaurant_id);
-          const isRestClosed = Boolean(restMeta && !restMeta.is_open);
+          const isRestClosed = Boolean(restMeta && !isRestaurantOpen(restMeta));
 
           const availableEntries: { item: MenuItem; quantity: number }[] = [];
           let outOfStockCount = 0;

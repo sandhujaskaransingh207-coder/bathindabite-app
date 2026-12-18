@@ -52,6 +52,9 @@ export interface Restaurant {
   description?: string;
   image_url: string;
   is_open: boolean;
+  is_online?: boolean | null;
+  open_time?: string | null;
+  close_time?: string | null;
   rating: number;
   rating_count?: string | number | null;
   delivery_time: string;

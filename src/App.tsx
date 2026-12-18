@@ -14,6 +14,7 @@ import {
   saveLocation,
 } from './lib/location';
 import { triggerHaptic } from './lib/haptics';
+import { isRestaurantOpen } from './lib/restaurantAvailability';
 import {
   createOrder,
   fetchCustomerProfile,
@@ -23,7 +24,10 @@ import {
   getCachedMenuCache,
   getCachedRestaurants,
   getSavedSession,
+  saveRestaurantsCache,
   saveSessionLocally,
+  sortRestaurants,
+  subscribeToRestaurants,
   SupabaseOrderError,
 } from './lib/supabase';
 import {
@@ -160,17 +164,56 @@ export default function App() {
   const [showCartBar, setShowCartBar] = useState(true);
   const dispatchLockRef = useRef(false);
 
-  // Homepage: render cached restaurants instantly, then quietly refresh from Supabase in background (never preload menu_items)
+  // Homepage: render cached restaurants instantly, refresh from Supabase (select('*')), and subscribe to Realtime UPDATE/INSERT/DELETE events
   useEffect(() => {
     let cancelled = false;
-    void fetchRestaurants().then((data) => {
-      if (!cancelled) {
-        setRestaurants(data);
+    const syncRestaurants = () => {
+      void fetchRestaurants().then((data) => {
+        if (!cancelled) {
+          setRestaurants(data);
+          setLoadingRestaurants(false);
+        }
+      });
+    };
+
+    syncRestaurants();
+
+    const unsubscribe = subscribeToRestaurants((change) => {
+      if (cancelled) return;
+      if (change.eventType === 'DELETE' && change.oldId) {
+        setRestaurants((prev) => {
+          const next = sortRestaurants(prev.filter((r) => r.id !== change.oldId));
+          saveRestaurantsCache(next);
+          return next;
+        });
+        return;
+      }
+      if (change.restaurant) {
+        const updated = change.restaurant;
+        setRestaurants((prev) => {
+          const exists = prev.some((r) => r.id === updated.id);
+          const mergedList = exists
+            ? prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r))
+            : [...prev, updated];
+          const next = sortRestaurants(mergedList);
+          saveRestaurantsCache(next);
+          return next;
+        });
         setLoadingRestaurants(false);
       }
     });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncRestaurants();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       cancelled = true;
+      unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -233,15 +276,19 @@ export default function App() {
   // Load menu items on-demand only AFTER a user taps on a specific restaurant card
   const handleSelectRestaurant = useCallback(
     (rest: Restaurant) => {
-      setRestaurants((prev) =>
-        prev.some((r) => r.id === rest.id) ? prev : [...prev, rest]
-      );
-      setSelectedRestaurant(rest);
+      const liveRest =
+        restaurants.find(
+          (r) =>
+            r.id === rest.id ||
+            Boolean(rest.restaurant_id && r.id === rest.restaurant_id) ||
+            Boolean(r.restaurant_id && r.restaurant_id === rest.id)
+        ) || rest;
+      setSelectedRestaurant(liveRest);
       setShowCartBar(true);
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-      loadMenuForRestaurant(rest);
+      loadMenuForRestaurant(liveRest);
     },
-    [loadMenuForRestaurant]
+    [restaurants, loadMenuForRestaurant]
   );
 
   // Restore saved customer profile and only auto-detect GPS if no location is saved yet
@@ -354,12 +401,27 @@ export default function App() {
     return map;
   }, [restaurants]);
 
+  const liveSelectedRestaurant = useMemo(() => {
+    if (!selectedRestaurant) return null;
+    const byId =
+      restaurantMap.get(selectedRestaurant.id) ||
+      (selectedRestaurant.restaurant_id
+        ? restaurantMap.get(selectedRestaurant.restaurant_id)
+        : undefined);
+    if (byId) return byId;
+    const normName = selectedRestaurant.name.trim().toLowerCase();
+    return (
+      restaurants.find((r) => r.name.trim().toLowerCase() === normName) ||
+      selectedRestaurant
+    );
+  }, [selectedRestaurant, restaurantMap, restaurants]);
+
   const cartRestaurant = useMemo(() => {
     if (!cartRestaurantId) return null;
     const found = restaurantMap.get(cartRestaurantId);
     if (found) return found;
-    if (selectedRestaurant && selectedRestaurant.id === cartRestaurantId) {
-      return selectedRestaurant;
+    if (liveSelectedRestaurant && liveSelectedRestaurant.id === cartRestaurantId) {
+      return liveSelectedRestaurant;
     }
     const firstCartItem = cart[0]?.item;
     if (firstCartItem) {
@@ -379,7 +441,7 @@ export default function App() {
       };
     }
     return null;
-  }, [cartRestaurantId, restaurantMap, selectedRestaurant, cart]);
+  }, [cartRestaurantId, restaurantMap, liveSelectedRestaurant, cart]);
   const cartItemCount = cart.reduce((sum, c) => sum + c.quantity, 0);
   const cartItemTotal = cart.reduce(
     (sum, c) => sum + getItemSellingPrice(c.item) * c.quantity,
@@ -397,12 +459,12 @@ export default function App() {
   const handleAddItem = (item: MenuItem) => {
     const itemRestaurant =
       restaurantMap.get(item.restaurant_id) ||
-      (selectedRestaurant &&
-      (selectedRestaurant.id === item.restaurant_id ||
-        selectedRestaurant.restaurant_id === item.restaurant_id)
-        ? selectedRestaurant
+      (liveSelectedRestaurant &&
+      (liveSelectedRestaurant.id === item.restaurant_id ||
+        liveSelectedRestaurant.restaurant_id === item.restaurant_id)
+        ? liveSelectedRestaurant
         : undefined);
-    if (itemRestaurant && !itemRestaurant.is_open) return;
+    if (itemRestaurant && !isRestaurantOpen(itemRestaurant)) return;
     if (item.is_available === false || item.in_stock === false) return;
 
     const itemCanonicalId = itemRestaurant?.id || item.restaurant_id;
@@ -434,12 +496,12 @@ export default function App() {
     const validEntries = entries.filter((entry) => {
       const itemRest =
         restaurantMap.get(entry.item.restaurant_id) ||
-        (selectedRestaurant &&
-        (selectedRestaurant.id === entry.item.restaurant_id ||
-          selectedRestaurant.restaurant_id === entry.item.restaurant_id)
-          ? selectedRestaurant
+        (liveSelectedRestaurant &&
+        (liveSelectedRestaurant.id === entry.item.restaurant_id ||
+          liveSelectedRestaurant.restaurant_id === entry.item.restaurant_id)
+          ? liveSelectedRestaurant
           : undefined);
-      if (itemRest && !itemRest.is_open) return false;
+      if (itemRest && !isRestaurantOpen(itemRest)) return false;
       if (entry.item.is_available === false || entry.item.in_stock === false) return false;
       return entry.quantity > 0;
     });
@@ -449,10 +511,10 @@ export default function App() {
     const firstItem = validEntries[0].item;
     const itemRestaurant =
       restaurantMap.get(firstItem.restaurant_id) ||
-      (selectedRestaurant &&
-      (selectedRestaurant.id === firstItem.restaurant_id ||
-        selectedRestaurant.restaurant_id === firstItem.restaurant_id)
-        ? selectedRestaurant
+      (liveSelectedRestaurant &&
+      (liveSelectedRestaurant.id === firstItem.restaurant_id ||
+        liveSelectedRestaurant.restaurant_id === firstItem.restaurant_id)
+        ? liveSelectedRestaurant
         : undefined);
     const itemCanonicalId = itemRestaurant?.id || firstItem.restaurant_id;
     const itemCanonicalName =
@@ -519,10 +581,10 @@ export default function App() {
     const leadItem = pendingReplaceItems[0].item;
     const itemRestaurant =
       restaurantMap.get(leadItem.restaurant_id) ||
-      (selectedRestaurant &&
-      (selectedRestaurant.id === leadItem.restaurant_id ||
-        selectedRestaurant.restaurant_id === leadItem.restaurant_id)
-        ? selectedRestaurant
+      (liveSelectedRestaurant &&
+      (liveSelectedRestaurant.id === leadItem.restaurant_id ||
+        liveSelectedRestaurant.restaurant_id === leadItem.restaurant_id)
+        ? liveSelectedRestaurant
         : undefined);
     const canonicalRestId = itemRestaurant?.id || leadItem.restaurant_id;
     const canonicalRestName =
@@ -557,15 +619,15 @@ export default function App() {
   };
 
   const selectedRestaurantItems = useMemo(() => {
-    if (!selectedRestaurant) return [];
+    if (!liveSelectedRestaurant) return [];
     return (
-      menuCache[selectedRestaurant.id] ||
-      (selectedRestaurant.restaurant_id
-        ? menuCache[selectedRestaurant.restaurant_id]
+      menuCache[liveSelectedRestaurant.id] ||
+      (liveSelectedRestaurant.restaurant_id
+        ? menuCache[liveSelectedRestaurant.restaurant_id]
         : undefined) ||
       []
     );
-  }, [selectedRestaurant, menuCache]);
+  }, [liveSelectedRestaurant, menuCache]);
 
   const openLocationSheet = useCallback(() => {
     setHasOpenedLocationSheet(true);
@@ -632,13 +694,13 @@ export default function App() {
         ) : (
           <>
             {/* Active Screen Content */}
-            {selectedRestaurant ? (
+            {liveSelectedRestaurant ? (
               <RestaurantMenu
-                restaurant={selectedRestaurant}
+                restaurant={liveSelectedRestaurant}
                 items={selectedRestaurantItems}
-                loading={loadingMenuForId === selectedRestaurant.id}
-                error={menuErrors[selectedRestaurant.id] || null}
-                onRetry={() => loadMenuForRestaurant(selectedRestaurant, true)}
+                loading={loadingMenuForId === liveSelectedRestaurant.id}
+                error={menuErrors[liveSelectedRestaurant.id] || null}
+                onRetry={() => loadMenuForRestaurant(liveSelectedRestaurant, true)}
                 cart={cart}
                 hasCartItems={cartItemCount > 0}
                 isCartBarVisible={cartItemCount > 0 && !showCartSheet}
@@ -876,11 +938,11 @@ export default function App() {
               newRestaurantName={
                 pendingReplaceItems && pendingReplaceItems.length > 0
                   ? restaurantMap.get(pendingReplaceItems[0].item.restaurant_id)?.name ||
-                    (selectedRestaurant &&
-                    (selectedRestaurant.id === pendingReplaceItems[0].item.restaurant_id ||
-                      selectedRestaurant.restaurant_id ===
+                    (liveSelectedRestaurant &&
+                    (liveSelectedRestaurant.id === pendingReplaceItems[0].item.restaurant_id ||
+                      liveSelectedRestaurant.restaurant_id ===
                         pendingReplaceItems[0].item.restaurant_id)
-                      ? selectedRestaurant.name
+                      ? liveSelectedRestaurant.name
                       : undefined) ||
                     pendingReplaceItems[0].item.restaurant_name ||
                     'this restaurant'

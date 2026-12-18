@@ -23,6 +23,10 @@ import {
 } from '../lib/categoryMatch';
 import { triggerHaptic } from '../lib/haptics';
 import {
+  getRestaurantAvailability,
+  isRestaurantOpen,
+} from '../lib/restaurantAvailability';
+import {
   fetchMenuItemsByCategory,
   fetchMenuItemsByIds,
   fetchOrdersByPhone,
@@ -82,12 +86,18 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   const [liveReorderItemsMap, setLiveReorderItemsMap] = useState<Record<string, MenuItem>>({});
   const [showDemoReorder, setShowDemoReorder] = useState(false);
   const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
+  const [clockTick, setClockTick] = useState(() => Date.now());
   const [activeFilters, setActiveFilters] = useState<Record<FilterKey, boolean>>({
     pure_veg: false,
     open_now: false,
     rating_4: false,
     under_30: false,
   });
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const restaurantsSectionRef = useRef<HTMLElement | null>(null);
   const categoryReqSeqRef = useRef(0);
@@ -206,9 +216,22 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     return map;
   }, [restaurants]);
 
+  const findLiveRestaurant = (restId?: string | null, restName?: string | null) => {
+    if (restId) {
+      const byId = restaurantLookup.get(restId);
+      if (byId) return byId;
+    }
+    if (restName) {
+      const normName = restName.trim().toLowerCase();
+      const byName = restaurants.find((r) => r.name.trim().toLowerCase() === normName);
+      if (byName) return byName;
+    }
+    return undefined;
+  };
+
   const passesChipFilters = (rest: Restaurant) => {
     if (activeFilters.pure_veg && !rest.is_pure_veg) return false;
-    if (activeFilters.open_now && !rest.is_open) return false;
+    if (activeFilters.open_now && !isRestaurantOpen(rest, new Date(clockTick))) return false;
     if (activeFilters.rating_4 && rest.rating < 4.0) return false;
     if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
     return true;
@@ -233,17 +256,18 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       }
     }
 
+    const now = new Date(clockTick);
     return combined.filter((dish) => {
       if (activeFilters.pure_veg && !dish.is_veg) return false;
-      const rest = restaurantLookup.get(dish.restaurant_id);
+      const rest = findLiveRestaurant(dish.restaurant_id, dish.restaurant_name);
       if (rest) {
-        if (activeFilters.open_now && !rest.is_open) return false;
+        if (activeFilters.open_now && !isRestaurantOpen(rest, now)) return false;
         if (activeFilters.rating_4 && rest.rating < 4.0) return false;
         if (activeFilters.under_30 && rest.delivery_minutes_max > 30) return false;
       }
       return true;
     });
-  }, [selectedCategory, categoryDishes, menuItems, activeFilters, restaurantLookup]);
+  }, [selectedCategory, categoryDishes, menuItems, activeFilters, restaurantLookup, restaurants, clockTick]);
 
   const filteredRestaurants = useMemo(() => {
     return restaurants.filter((rest) => {
@@ -264,15 +288,16 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       }
       return passesChipFilters(rest);
     });
-  }, [restaurants, selectedCategory, categoryRestIds, menuItems, activeFilters]);
+  }, [restaurants, selectedCategory, categoryRestIds, menuItems, activeFilters, clockTick]);
 
   const fallbackAllRestaurants = useMemo(() => {
     const chipMatched = restaurants.filter(passesChipFilters);
     return chipMatched.length > 0 ? chipMatched : restaurants;
-  }, [restaurants, activeFilters]);
+  }, [restaurants, activeFilters, clockTick]);
 
   const comparisonCards = useMemo(() => {
-    const activeList = restaurants.filter((r) => r.is_open);
+    const now = new Date(clockTick);
+    const activeList = restaurants.filter((r) => isRestaurantOpen(r, now));
     const sourceList = activeList.length > 0 ? activeList : restaurants;
 
     return sourceList.map((rest) => {
@@ -315,7 +340,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         percentLower,
       };
     });
-  }, [restaurants, menuItems]);
+  }, [restaurants, menuItems, clockTick]);
 
   const realReorderEntries = useMemo(() => {
     const seenIds = new Set<string>();
@@ -378,10 +403,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           : [];
 
     return source.map(({ item, fallbackRestaurantName }) => {
-      const rest = restaurantLookup.get(item.restaurant_id);
+      const rest = findLiveRestaurant(item.restaurant_id, fallbackRestaurantName);
       const restaurantName = rest?.name || item.restaurant_name || fallbackRestaurantName;
       const isOutOfStock = item.is_available === false || item.in_stock === false;
-      const isRestaurantClosed = Boolean(rest && !rest.is_open);
+      const isRestaurantClosed = Boolean(
+        rest && !isRestaurantOpen(rest, new Date(clockTick))
+      );
       const appPrice = getCustomerAppPrice(item);
       const sellingPrice = getItemSellingPrice(item);
 
@@ -407,7 +434,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         comparePrice,
       };
     });
-  }, [realReorderEntries, showDemoReorder, restaurantLookup]);
+  }, [realReorderEntries, showDemoReorder, restaurantLookup, restaurants, clockTick]);
 
   return (
     <div className="pb-32 max-w-md mx-auto w-full">
@@ -753,69 +780,100 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           </div>
 
           <div className="flex gap-3.5 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
-            {comparisonCards.map(({ restaurant, lowestPrice, signatureDish, percentLower }) => (
-              <button
-                key={`cmp-${restaurant.id}`}
-                type="button"
-                onClick={() => onSelectRestaurant(restaurant)}
-                className="snap-start shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden text-left flex flex-col justify-between active:scale-95 transition-transform"
-              >
-                <div>
-                  <div className="relative h-32 w-full bg-neutral-200 overflow-hidden">
-                    {signatureDish?.image_url || restaurant.image_url ? (
-                      <img
-                        src={signatureDish?.image_url || restaurant.image_url}
-                        alt={signatureDish?.name || restaurant.name}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+            {comparisonCards.map(({ restaurant, lowestPrice, signatureDish, percentLower }) => {
+              const nowDate = new Date(clockTick);
+              const isClosed = !isRestaurantOpen(restaurant, nowDate);
+              const availability = getRestaurantAvailability(restaurant, nowDate);
+              return (
+                <button
+                  key={`cmp-${restaurant.id}`}
+                  type="button"
+                  onClick={() => onSelectRestaurant(restaurant)}
+                  className="snap-start shrink-0 w-[252px] rounded-2xl bg-white shadow-sm border border-neutral-200/70 overflow-hidden text-left flex flex-col justify-between active:scale-95 transition-transform"
+                >
+                  <div>
+                    <div className="relative h-32 w-full bg-neutral-200 overflow-hidden">
+                      {signatureDish?.image_url || restaurant.image_url ? (
+                        <img
+                          src={signatureDish?.image_url || restaurant.image_url}
+                          alt={signatureDish?.name || restaurant.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full object-cover ${
+                            isClosed ? 'grayscale' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
+                            isClosed ? 'grayscale' : ''
+                          }`}
+                        >
+                          <Utensils className="w-8 h-8" />
+                        </div>
+                      )}
+                      <div
+                        className={`absolute inset-0 ${
+                          isClosed
+                            ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
+                            : 'bg-gradient-to-t from-black/85 via-black/25 to-transparent'
+                        }`}
                       />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400">
-                        <Utensils className="w-8 h-8" />
+                      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
+                        {isClosed ? (
+                          <span className="text-xs font-black tracking-wider text-white uppercase drop-shadow-sm">
+                            CURRENTLY CLOSED
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-1 text-xs font-black tracking-tight text-white tabular-nums">
+                            ITEMS at ₹{lowestPrice}
+                          </span>
+                        )}
                       </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-1 text-xs font-black tracking-tight text-white tabular-nums">
-                        ITEMS at ₹{lowestPrice}
-                      </span>
+                    </div>
+
+                    <div className="p-3 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display text-sm font-extrabold text-[#1C1C1C] truncate">
+                          {restaurant.name}
+                        </h3>
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-[#24963F] text-white px-1.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                          {restaurant.rating.toFixed(1)}
+                          <Star className="w-2.5 h-2.5 fill-white" />
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+                        {isClosed ? (
+                          <span className="font-semibold text-[#FF5200] truncate">
+                            {availability.opensAtLabel}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1 font-semibold text-neutral-700 shrink-0 tabular-nums">
+                              <Clock className="w-3 h-3 text-[#24963F]" />
+                              {restaurant.delivery_time}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">
+                              {signatureDish ? signatureDish.name : restaurant.cuisines[0] || 'Bathinda Special'}
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="p-3 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-display text-sm font-extrabold text-[#1C1C1C] truncate">
-                        {restaurant.name}
-                      </h3>
-                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#24963F] text-white px-1.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
-                        {restaurant.rating.toFixed(1)}
-                        <Star className="w-2.5 h-2.5 fill-white" />
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
-                      <span className="inline-flex items-center gap-1 font-semibold text-neutral-700 shrink-0 tabular-nums">
-                        <Clock className="w-3 h-3 text-[#24963F]" />
-                        {restaurant.delivery_time}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {signatureDish ? signatureDish.name : restaurant.cuisines[0] || 'Bathinda Special'}
-                      </span>
+                  <div className="px-3 pb-3">
+                    <div className="rounded-xl bg-[#FDF2F8] border border-[#E6007A]/20 px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs font-extrabold text-[#E6007A] tabular-nums">
+                      <span aria-hidden="true">👀</span>
+                      <span>Our app: {percentLower}% lower</span>
                     </div>
                   </div>
-                </div>
-
-                <div className="px-3 pb-3">
-                  <div className="rounded-xl bg-[#FDF2F8] border border-[#E6007A]/20 px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs font-extrabold text-[#E6007A] tabular-nums">
-                    <span aria-hidden="true">👀</span>
-                    <span>Our app: {percentLower}% lower</span>
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </section>
         )
@@ -903,7 +961,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             ) : visibleCategoryDishes.length > 0 ? (
               <div className="space-y-2.5">
                 {visibleCategoryDishes.map((dish) => {
-                  const dishRestaurant = restaurantLookup.get(dish.restaurant_id);
+                  const dishRestaurant = findLiveRestaurant(dish.restaurant_id, dish.restaurant_name);
                   const restaurantLabel =
                     dishRestaurant?.name || dish.restaurant_name || 'Bathinda Kitchen';
                   const sellingPrice = getItemSellingPrice(dish);
@@ -912,7 +970,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   const catDishFailKey = `cat::${dish.id}::${dishImage}`;
                   const showCatDishImg = Boolean(dishImage) && !failedImageKeys[catDishFailKey];
                   const qty = getCartQty(dish.id);
-                  const isClosed = dishRestaurant ? !dishRestaurant.is_open : false;
+                  const isClosed = dishRestaurant
+                    ? !isRestaurantOpen(dishRestaurant, new Date(clockTick))
+                    : false;
                   const isUnavailable = dish.is_available === false || !dish.in_stock;
 
                   const targetRestaurant: Restaurant = dishRestaurant || {
@@ -1099,80 +1159,96 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         ) : selectedCategory && visibleCategoryDishes.length === 0 && !loadingCategory ? (
           <div className="space-y-4">
             <div className="space-y-4">
-              {fallbackAllRestaurants.map((rest) => (
-                <button
-                  key={`fallback-${rest.id}`}
-                  type="button"
-                  onClick={() => onSelectRestaurant(rest)}
-                  className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
-                >
-                  <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
-                    {rest.image_url ? (
-                      <img
-                        src={rest.image_url}
-                        alt={rest.name}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover ${
-                          !rest.is_open ? 'grayscale opacity-75' : ''
+              {fallbackAllRestaurants.map((rest) => {
+                const nowDate = new Date(clockTick);
+                const availability = getRestaurantAvailability(rest, nowDate);
+                const isClosed = !isRestaurantOpen(rest, nowDate);
+                return (
+                  <button
+                    key={`fallback-${rest.id}`}
+                    type="button"
+                    onClick={() => onSelectRestaurant(rest)}
+                    className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
+                  >
+                    <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
+                      {rest.image_url ? (
+                        <img
+                          src={rest.image_url}
+                          alt={rest.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full object-cover ${
+                            isClosed ? 'grayscale' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
+                            isClosed ? 'grayscale' : ''
+                          }`}
+                        >
+                          <Utensils className="w-10 h-10" />
+                        </div>
+                      )}
+                      <div
+                        className={`absolute inset-0 ${
+                          isClosed
+                            ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
+                            : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
                         }`}
                       />
-                    ) : (
-                      <div
-                        className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
-                          !rest.is_open ? 'grayscale opacity-75' : ''
-                        }`}
-                      >
-                        <Utensils className="w-10 h-10" />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
-                    {!rest.is_open && (
-                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                        <span className="px-4 py-1.5 rounded-xl bg-[#1C1C1C]/90 text-white text-xs font-extrabold tracking-widest uppercase">
-                          Closed
+                      <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                        {isClosed ? (
+                          <span className="text-xs sm:text-sm font-black tracking-wider text-white uppercase drop-shadow-sm">
+                            CURRENTLY CLOSED
+                          </span>
+                        ) : (
+                          <span className="text-sm font-extrabold tracking-tight tabular-nums">
+                            Items at ₹{rest.starting_price}
+                          </span>
+                        )}
+                        {isClosed ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
+                            <Clock className="w-3 h-3 text-[#FF5200] shrink-0" />
+                            <span>{availability.opensAtLabel}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
+                            <Clock className="w-3 h-3 text-[#24963F]" />
+                            {rest.delivery_time}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 space-y-1.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
+                            {rest.name}
+                          </h3>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
+                          {rest.rating.toFixed(1)}
+                          <Star className="w-3 h-3 fill-white" />
                         </span>
                       </div>
-                    )}
 
-                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
-                      <span className="text-sm font-extrabold tracking-tight tabular-nums">
-                        Items at ₹{rest.starting_price}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm">
-                        <Clock className="w-3 h-3 text-[#24963F]" />
-                        {rest.delivery_time}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 space-y-1.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
-                          {rest.name}
-                        </h3>
+                      <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
+                        <p className="truncate">
+                          {rest.cuisines.join(' · ')}
+                          {rest.is_pure_veg ? ' · Pure Veg' : ''}
+                        </p>
+                        <span className="shrink-0 font-medium text-neutral-600">
+                          {rest.locality}
+                        </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
-                        {rest.rating.toFixed(1)}
-                        <Star className="w-3 h-3 fill-white" />
-                      </span>
                     </div>
-
-                    <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
-                      <p className="truncate">
-                        {rest.cuisines.join(' · ')}
-                        {rest.is_pure_veg ? ' · Pure Veg' : ''}
-                      </p>
-                      <span className="shrink-0 font-medium text-neutral-600">
-                        {rest.locality}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : filteredRestaurants.length === 0 && !selectedCategory ? (
@@ -1202,82 +1278,98 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredRestaurants.map((rest) => (
-              <button
-                key={rest.id}
-                type="button"
-                onClick={() => onSelectRestaurant(rest)}
-                className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
-              >
-                {/* 16:9 Cover Image */}
-                <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
-                  {rest.image_url ? (
-                    <img
-                      src={rest.image_url}
-                      alt={rest.name}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className={`w-full h-full object-cover ${
-                        !rest.is_open ? 'grayscale opacity-75' : ''
+            {filteredRestaurants.map((rest) => {
+              const nowDate = new Date(clockTick);
+              const availability = getRestaurantAvailability(rest, nowDate);
+              const isClosed = !isRestaurantOpen(rest, nowDate);
+              return (
+                <button
+                  key={rest.id}
+                  type="button"
+                  onClick={() => onSelectRestaurant(rest)}
+                  className="w-full text-left rounded-2xl bg-white shadow-sm overflow-hidden active:scale-95 transition-transform block"
+                >
+                  {/* 16:9 Cover Image */}
+                  <div className="relative aspect-video w-full bg-neutral-200 overflow-hidden">
+                    {rest.image_url ? (
+                      <img
+                        src={rest.image_url}
+                        alt={rest.name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover ${
+                          isClosed ? 'grayscale' : ''
+                        }`}
+                      />
+                    ) : (
+                      <div
+                        className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
+                          isClosed ? 'grayscale' : ''
+                        }`}
+                      >
+                        <Utensils className="w-10 h-10" />
+                      </div>
+                    )}
+                    <div
+                      className={`absolute inset-0 ${
+                        isClosed
+                          ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
+                          : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
                       }`}
                     />
-                  ) : (
-                    <div
-                      className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
-                        !rest.is_open ? 'grayscale opacity-75' : ''
-                      }`}
-                    >
-                      <Utensils className="w-10 h-10" />
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 
-                  {!rest.is_open && (
-                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-                      <span className="px-4 py-1.5 rounded-xl bg-[#1C1C1C]/90 text-white text-xs font-extrabold tracking-widest uppercase">
-                        Closed
+                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+                      {isClosed ? (
+                        <span className="text-xs sm:text-sm font-black tracking-wider text-white uppercase drop-shadow-sm">
+                          CURRENTLY CLOSED
+                        </span>
+                      ) : (
+                        <span className="text-sm font-extrabold tracking-tight tabular-nums">
+                          Items at ₹{rest.starting_price}
+                        </span>
+                      )}
+                      {isClosed ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
+                          <Clock className="w-3 h-3 text-[#FF5200] shrink-0" />
+                          <span>{availability.opensAtLabel}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
+                          <Clock className="w-3 h-3 text-[#24963F]" />
+                          {rest.delivery_time}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card Details */}
+                  <div className="p-3.5 space-y-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
+                          {rest.name}
+                        </h3>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
+                        {rest.rating.toFixed(1)}
+                        <Star className="w-3 h-3 fill-white" />
                       </span>
                     </div>
-                  )}
 
-                  <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
-                    <span className="text-sm font-extrabold tracking-tight tabular-nums">
-                      Items at ₹{rest.starting_price}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm">
-                      <Clock className="w-3 h-3 text-[#24963F]" />
-                      {rest.delivery_time}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Card Details */}
-                <div className="p-3.5 space-y-1.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="font-display text-base font-extrabold text-[#1C1C1C] truncate">
-                        {rest.name}
-                      </h3>
+                    <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
+                      <p className="truncate">
+                        {rest.cuisines.join(' · ')}
+                        {rest.is_pure_veg ? ' · Pure Veg' : ''}
+                      </p>
+                      <span className="shrink-0 font-medium text-neutral-600">
+                        {rest.locality}
+                      </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#24963F] text-white px-2 py-0.5 text-xs font-bold tabular-nums shrink-0">
-                      {rest.rating.toFixed(1)}
-                      <Star className="w-3 h-3 fill-white" />
-                    </span>
                   </div>
-
-                  <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
-                    <p className="truncate">
-                      {rest.cuisines.join(' · ')}
-                      {rest.is_pure_veg ? ' · Pure Veg' : ''}
-                    </p>
-                    <span className="shrink-0 font-medium text-neutral-600">
-                      {rest.locality}
-                    </span>
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>

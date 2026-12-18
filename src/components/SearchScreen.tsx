@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Minus, Plus, ReceiptText, Search, Star, Utensils, X } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
+import { getRestaurantAvailability, isRestaurantOpen } from '../lib/restaurantAvailability';
 import { searchLiveMenuItems } from '../lib/supabase';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
@@ -45,7 +46,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [failedImageKeys, setFailedImageKeys] = useState<Record<string, boolean>>({});
+  const [clockTick, setClockTick] = useState(() => Date.now());
   const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const restaurantMap = useMemo(() => {
     const map = new Map<string, Restaurant>();
@@ -100,8 +107,21 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     );
   }, [query, restaurants]);
 
+  const findLiveRestaurant = (restId?: string | null, restName?: string | null) => {
+    if (restId) {
+      const byId = restaurantMap.get(restId);
+      if (byId) return byId;
+    }
+    if (restName) {
+      const normName = restName.trim().toLowerCase();
+      const byName = restaurants.find((r) => r.name.trim().toLowerCase() === normName);
+      if (byName) return byName;
+    }
+    return undefined;
+  };
+
   const openDishRestaurant = (dish: MenuItem) => {
-    const existing = restaurantMap.get(dish.restaurant_id);
+    const existing = findLiveRestaurant(dish.restaurant_id, dish.restaurant_name);
     if (existing) {
       onSelectRestaurant(existing);
       return;
@@ -195,53 +215,86 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                   Restaurants ({matchedRestaurants.length})
                 </h3>
                 <div className="space-y-2.5">
-                  {matchedRestaurants.map((rest) => (
-                    <button
-                      key={rest.id}
-                      type="button"
-                      onClick={() => onSelectRestaurant(rest)}
-                      className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-95 transition-transform"
-                    >
-                      {rest.image_url && !failedImageKeys[`rest::${rest.id}::${rest.image_url}`] ? (
-                        <img
-                          src={rest.image_url}
-                          alt={rest.name}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedImageKeys((prev) => ({
-                              ...prev,
-                              [`rest::${rest.id}::${rest.image_url}`]: true,
-                            }))
-                          }
-                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-neutral-100"
-                        />
-                      ) : (
-                        <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-orange-50 to-amber-100/70 flex items-center justify-center shrink-0">
-                          <Utensils className="w-6 h-6 text-[#FF4500]/50" />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="font-display text-sm font-bold text-[#1C1C1C] truncate">
-                          {rest.name}
-                        </p>
-                        <p className="text-xs text-neutral-500 truncate mt-0.5">
-                          {rest.locality} · {rest.delivery_time}
-                        </p>
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#24963F] tabular-nums">
-                            {rest.rating.toFixed(1)}
-                            <Star className="w-3 h-3 fill-[#24963F]" />
-                          </span>
-                          {!rest.is_open && (
-                            <span className="text-[11px] font-bold text-[#E23744]">· Closed</span>
+                  {matchedRestaurants.map((rest) => {
+                    const nowDate = new Date(clockTick);
+                    const open = isRestaurantOpen(rest, nowDate);
+                    const availability = getRestaurantAvailability(rest, nowDate);
+                    const isClosed = !open;
+
+                    return (
+                      <button
+                        key={rest.id}
+                        type="button"
+                        onClick={() => onSelectRestaurant(rest)}
+                        className="w-full rounded-2xl bg-white p-3 shadow-sm flex items-center gap-3 text-left active:scale-95 transition-transform"
+                      >
+                        <div className="relative w-20 h-20 rounded-xl overflow-hidden shrink-0 bg-neutral-100">
+                          {rest.image_url &&
+                          !failedImageKeys[`rest::${rest.id}::${rest.image_url}`] ? (
+                            <img
+                              src={rest.image_url}
+                              alt={rest.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedImageKeys((prev) => ({
+                                  ...prev,
+                                  [`rest::${rest.id}::${rest.image_url}`]: true,
+                                }))
+                              }
+                              className={`w-full h-full object-cover ${
+                                isClosed ? 'grayscale' : ''
+                              }`}
+                            />
+                          ) : (
+                            <div
+                              className={`w-full h-full bg-gradient-to-br from-orange-50 to-amber-100/70 flex items-center justify-center ${
+                                isClosed ? 'grayscale' : ''
+                              }`}
+                            >
+                              <Utensils className="w-6 h-6 text-[#FF4500]/50" />
+                            </div>
+                          )}
+
+                          {isClosed && (
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-end justify-center p-1.5">
+                              <span className="text-[9px] font-black leading-tight tracking-wider text-white uppercase text-center drop-shadow-xs">
+                                CURRENTLY CLOSED
+                              </span>
+                            </div>
                           )}
                         </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
-                    </button>
-                  ))}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-display text-sm font-bold text-[#1C1C1C] truncate">
+                              {rest.name}
+                            </p>
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#24963F] tabular-nums shrink-0">
+                              {rest.rating.toFixed(1)}
+                              <Star className="w-3 h-3 fill-[#24963F]" />
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-1">
+                            <span className="text-xs text-neutral-500 truncate">
+                              {rest.locality}
+                            </span>
+                            {isClosed ? (
+                              <span className="text-[11px] font-semibold text-[#FF5200] text-right shrink-0">
+                                {availability.opensAtLabel}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-medium text-neutral-500 shrink-0 tabular-nums">
+                                {rest.delivery_time}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -280,10 +333,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                 </h3>
                 <div className="space-y-2.5">
                   {liveDishes.map((dish) => {
-                    const rest = restaurantMap.get(dish.restaurant_id);
-                    const restaurantLabel = dish.restaurant_name || rest?.name || 'Bathinda Kitchen';
+                    const rest = findLiveRestaurant(dish.restaurant_id, dish.restaurant_name);
+                    const restaurantLabel = rest?.name || dish.restaurant_name || 'Bathinda Kitchen';
                     const qty = getQty(dish.id);
-                    const isClosed = rest ? !rest.is_open : false;
+                    const isClosed = rest
+                      ? !isRestaurantOpen(rest, new Date(clockTick))
+                      : false;
                     const sellingPrice = getItemSellingPrice(dish);
                     const { otherMin } = getMenuItemPriceMetrics(dish);
                     const dishImage = (dish.image_url || dish.image || '').trim();

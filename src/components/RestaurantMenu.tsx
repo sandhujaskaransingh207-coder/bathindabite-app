@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
+import { getRestaurantAvailability, isRestaurantOpen } from '../lib/restaurantAvailability';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
   getCustomerAppPrice,
@@ -93,11 +94,44 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [logoError, setLogoError] = useState(false);
   const [offerIndex, setOfferIndex] = useState(0);
   const [failedDishImages, setFailedDishImages] = useState<Record<string, boolean>>({});
+  const [clockTick, setClockTick] = useState(() => Date.now());
+  const [closedToastVisible, setClosedToastVisible] = useState(false);
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const closedToastTimerRef = useRef<number | null>(null);
 
   const isSearching = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (closedToastTimerRef.current) {
+        window.clearTimeout(closedToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const availability = useMemo(
+    () => getRestaurantAvailability(restaurant, new Date(clockTick)),
+    [restaurant, clockTick]
+  );
+  const restaurantIsOpen = isRestaurantOpen(restaurant, new Date(clockTick));
+
+  const triggerClosedToast = () => {
+    triggerHaptic(10);
+    setClosedToastVisible(true);
+    if (closedToastTimerRef.current) {
+      window.clearTimeout(closedToastTimerRef.current);
+    }
+    closedToastTimerRef.current = window.setTimeout(() => {
+      setClosedToastVisible(false);
+    }, 2400);
+  };
 
   useEffect(() => {
     setDietFilter('all');
@@ -111,6 +145,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setLogoError(false);
     setOfferIndex(0);
     setFailedDishImages({});
+    setClosedToastVisible(false);
   }, [restaurant.id]);
 
   useEffect(() => {
@@ -508,15 +543,21 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       );
     }
 
-    if (!restaurant.is_open) {
+    if (!restaurantIsOpen) {
       return (
-        <span
+        <button
+          type="button"
+          aria-disabled="true"
+          title="Restaurant is currently closed"
+          onClick={triggerClosedToast}
           className={`${
-            size === 'sm' ? 'min-h-[32px] px-2.5 text-[10px]' : 'min-h-[36px] px-3 text-[11px]'
-          } rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-400 font-bold inline-flex items-center justify-center shadow-sm`}
+            size === 'sm'
+              ? 'min-h-[34px] min-w-[76px] px-3.5 text-xs'
+              : 'min-h-[38px] min-w-[92px] px-5 text-[13px]'
+          } rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-400 font-extrabold uppercase shadow-xs cursor-not-allowed flex items-center justify-center`}
         >
-          Closed
-        </span>
+          ADD
+        </button>
       );
     }
 
@@ -570,7 +611,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   ) => {
     const isExpanded = Boolean(expandedDescriptions[item.id]);
     const isAvailable = item.is_available !== false && item.in_stock !== false;
-    const canOrder = restaurant.is_open && isAvailable;
+    const canOrder = restaurantIsOpen && isAvailable;
     const appPrice = getCustomerAppPrice(item);
     const sellingPrice = getItemSellingPrice(item);
     const { otherMin } = getMenuItemPriceMetrics(item);
@@ -734,6 +775,65 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
         </div>
       )}
 
+      {/* Warm Peach/Orange Closed Banner at Very Top of Restaurant Header */}
+      {!restaurantIsOpen && (
+        <div className="bg-[#FFF3EB] border-b border-[#FED7AA] px-4 py-3 flex items-center gap-3.5">
+          <div className="shrink-0 -mt-3">
+            <svg
+              width="76"
+              height="58"
+              viewBox="0 0 76 58"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-label="Currently CLOSED signboard"
+              className="drop-shadow-xs"
+            >
+              <circle cx="38" cy="4" r="3" fill="#EA580C" />
+              <path d="M38 5L14 19" stroke="#FB923C" strokeWidth="2" strokeLinecap="round" />
+              <path d="M38 5L62 19" stroke="#FB923C" strokeWidth="2" strokeLinecap="round" />
+              <rect x="4" y="18" width="68" height="36" rx="8" fill="#FF6B00" />
+              <rect
+                x="6.5"
+                y="20.5"
+                width="63"
+                height="31"
+                rx="6"
+                stroke="#FFF3EB"
+                strokeOpacity="0.45"
+                strokeWidth="1.2"
+              />
+              <text
+                x="38"
+                y="32"
+                textAnchor="middle"
+                fill="#FFF7ED"
+                fontSize="8.5"
+                fontWeight="700"
+                fontFamily="system-ui, -apple-system, sans-serif"
+              >
+                Currently
+              </text>
+              <text
+                x="38"
+                y="45"
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize="12"
+                fontWeight="900"
+                letterSpacing="0.8"
+                fontFamily="system-ui, -apple-system, sans-serif"
+              >
+                CLOSED
+              </text>
+            </svg>
+          </div>
+          <p className="text-xs font-semibold text-[#EA580C] leading-snug">
+            Uh-oh! Outlet is not accepting orders at the moment. They should be back by{' '}
+            {availability.formattedOpenTime} {availability.reopenDay}
+          </p>
+        </div>
+      )}
+
       {/* Dark Top Hero Header (#111315 background, rounded bottom corners 28px) */}
       <div className="bg-[#111315] rounded-b-[28px] px-4 pt-3 pb-5 text-white">
         {/* Top Navigation Row inside Dark Container */}
@@ -828,12 +928,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               </span>
             </div>
           </div>
-
-          {!restaurant.is_open && (
-            <div className="mt-2.5 rounded-xl bg-[#E23744]/10 border border-[#E23744]/20 px-3 py-2 text-xs font-semibold text-[#E23744]">
-              This kitchen is currently closed and not accepting orders right now.
-            </div>
-          )}
 
           {/* Divider Line inside Card */}
           <div className="border-t border-neutral-100 my-3" />
@@ -1155,7 +1249,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                 <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
                   {topPicks.map((item) => {
                     const isAvailable = item.is_available !== false && item.in_stock !== false;
-                    const canOrder = restaurant.is_open && isAvailable;
+                    const canOrder = restaurantIsOpen && isAvailable;
                     const appPrice = getCustomerAppPrice(item);
                     const sellingPrice = getItemSellingPrice(item);
                     const { otherMin } = getMenuItemPriceMetrics(item);
@@ -1285,7 +1379,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                       {valueDeals.map((item) => {
                         const isAvailable =
                           item.is_available !== false && item.in_stock !== false;
-                        const canOrder = restaurant.is_open && isAvailable;
+                        const canOrder = restaurantIsOpen && isAvailable;
                         const appPrice = getCustomerAppPrice(item);
                         const sellingPrice = getItemSellingPrice(item);
                         const { otherMin } = getMenuItemPriceMetrics(item);
@@ -1577,6 +1671,17 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
               <span>{copiedShare ? 'Link Copied!' : 'Share Restaurant'}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {closedToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] max-w-[90vw] rounded-xl bg-[#111315] text-white px-4 py-2.5 shadow-xl border border-white/15 flex items-center gap-2 text-xs font-bold whitespace-nowrap animate-sheet-up"
+        >
+          <span className="w-2 h-2 rounded-full bg-[#FF5200] shrink-0" />
+          <span>Restaurant is currently closed</span>
         </div>
       )}
     </div>

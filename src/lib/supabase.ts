@@ -17,6 +17,7 @@ import {
   getCategoryQueryTerms,
   menuItemMatchesCategory,
 } from './categoryMatch';
+import { isRestaurantOpen } from './restaurantAvailability';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -31,7 +32,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
-const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v1';
+const LOCAL_RESTAURANTS_CACHE_KEY = 'bathindabite_restaurants_cache_v2';
 const LOCAL_ITEM_ORDER_COUNTS_KEY = 'bathindabite_local_item_order_counts_v1';
 const LOCAL_MENU_CACHE_KEY = 'bathindabite_menu_cache_v2';
 const LOCAL_APP_SETTINGS_KEY = 'bathindabite_app_settings_v1';
@@ -519,6 +520,135 @@ export async function fetchCustomerProfile(phone: string): Promise<CustomerSessi
   }
 }
 
+function parseOptionalBoolean(val: unknown): boolean | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const norm = val.trim().toLowerCase();
+    if (norm === 'false' || norm === '0' || norm === 'no' || norm === 'f') return false;
+    if (norm === 'true' || norm === '1' || norm === 'yes' || norm === 't') return true;
+  }
+  return Boolean(val);
+}
+
+export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
+  const timeStr = String(row.delivery_time || '25-30 mins');
+  const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
+  const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : 30;
+  const parsedIsOnline = parseOptionalBoolean(row.is_online);
+  const parsedIsOpenCol =
+    parseOptionalBoolean(row.is_open) ?? parseOptionalBoolean(row.is_active);
+  const isOpen = parsedIsOnline !== null ? parsedIsOnline : (parsedIsOpenCol ?? true);
+  const openTimeStr =
+    typeof row.open_time === 'string' && row.open_time.trim()
+      ? row.open_time.trim()
+      : null;
+  const closeTimeStr =
+    typeof row.close_time === 'string' && row.close_time.trim()
+      ? row.close_time.trim()
+      : null;
+  const isPureVeg =
+    row.is_pure_veg !== undefined && row.is_pure_veg !== null
+      ? parseOptionalBoolean(row.is_pure_veg) === true
+      : row.is_veg !== undefined && row.is_veg !== null
+        ? parseOptionalBoolean(row.is_veg) === true
+        : false;
+  const rawImage =
+    typeof row.image_url === 'string' && row.image_url.trim()
+      ? row.image_url.trim()
+      : typeof row.image === 'string' && row.image.trim()
+        ? row.image.trim()
+        : '';
+
+  const parseStringList = (val: unknown): string[] => {
+    if (Array.isArray(val)) return val.filter(Boolean).map((s) => String(s).trim()).filter(Boolean);
+    if (typeof val === 'string' && val.trim()) {
+      return val
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    return [];
+  };
+
+  const cuisinesList = parseStringList(row.cuisines ?? row.cuisine);
+  const tagsList = parseStringList(row.tags ?? row.categories);
+  const categoryStr =
+    typeof row.category === 'string' && row.category.trim()
+      ? row.category.trim()
+      : '';
+  const descriptionStr =
+    typeof row.description === 'string' && row.description.trim()
+      ? row.description.trim()
+      : '';
+
+  const rawLogo =
+    typeof row.logo_url === 'string' && row.logo_url.trim()
+      ? row.logo_url.trim()
+      : typeof row.logo === 'string' && row.logo.trim()
+        ? row.logo.trim()
+        : '';
+  const offerTextStr =
+    typeof row.offer_text === 'string' && row.offer_text.trim()
+      ? row.offer_text.trim()
+      : typeof row.offer === 'string' && row.offer.trim()
+        ? row.offer.trim()
+        : '';
+  const ratingCountVal =
+    row.rating_count !== undefined && row.rating_count !== null && String(row.rating_count).trim() !== ''
+      ? (row.rating_count as string | number)
+      : row.reviews_count !== undefined && row.reviews_count !== null && String(row.reviews_count).trim() !== ''
+        ? (row.reviews_count as string | number)
+        : null;
+
+  return {
+    id: String(row.id),
+    restaurant_id: row.restaurant_id ? String(row.restaurant_id) : undefined,
+    name: String(row.name || 'Bathinda Kitchen'),
+    locality: String(row.locality || row.area || row.address || 'Bathinda'),
+    cuisines: cuisinesList,
+    category: categoryStr || undefined,
+    tags: tagsList.length > 0 ? tagsList : undefined,
+    description: descriptionStr || undefined,
+    image_url: rawImage,
+    logo_url: rawLogo || null,
+    offer_text: offerTextStr || null,
+    is_open: isOpen,
+    is_online: parsedIsOnline,
+    open_time: openTimeStr,
+    close_time: closeTimeStr,
+    rating: Number(row.rating) || 4.2,
+    rating_count: ratingCountVal,
+    delivery_time: timeStr,
+    min_order: Number(row.min_order) || 99,
+    is_pure_veg: isPureVeg,
+    starting_price: Number(row.starting_price) || 99,
+    delivery_minutes_max: maxMin,
+    latitude:
+      row.latitude != null && Number.isFinite(Number(row.latitude))
+        ? Number(row.latitude)
+        : null,
+    longitude:
+      row.longitude != null && Number.isFinite(Number(row.longitude))
+        ? Number(row.longitude)
+        : null,
+    paired_grocery_store_id: row.paired_grocery_store_id
+      ? String(row.paired_grocery_store_id)
+      : null,
+  };
+}
+
+export function sortRestaurants(list: Restaurant[]): Restaurant[] {
+  return [...list].sort((a, b) => {
+    const aOpen = isRestaurantOpen(a);
+    const bOpen = isRestaurantOpen(b);
+    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    if (b.rating !== a.rating) return b.rating - a.rating;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export async function fetchRestaurants(): Promise<Restaurant[]> {
   if (!supabase) {
     saveRestaurantsCache(SAMPLE_RESTAURANTS);
@@ -536,108 +666,9 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
       return [];
     }
 
-    const mapped = data
-      .map((row) => {
-        const timeStr = String(row.delivery_time || '25-30 mins');
-        const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
-        const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : 30;
-        const isOpen =
-          row.is_open !== undefined && row.is_open !== null
-            ? Boolean(row.is_open)
-            : row.is_active !== undefined && row.is_active !== null
-              ? Boolean(row.is_active)
-              : true;
-        const isPureVeg =
-          row.is_pure_veg !== undefined && row.is_pure_veg !== null
-            ? Boolean(row.is_pure_veg)
-            : row.is_veg !== undefined && row.is_veg !== null
-              ? Boolean(row.is_veg)
-              : false;
-        const rawImage =
-          typeof row.image_url === 'string' && row.image_url.trim()
-            ? row.image_url.trim()
-            : typeof row.image === 'string' && row.image.trim()
-              ? row.image.trim()
-              : '';
-
-        const parseStringList = (val: unknown): string[] => {
-          if (Array.isArray(val)) return val.filter(Boolean).map((s) => String(s).trim()).filter(Boolean);
-          if (typeof val === 'string' && val.trim()) {
-            return val
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          }
-          return [];
-        };
-
-        const cuisinesList = parseStringList(row.cuisines ?? row.cuisine);
-        const tagsList = parseStringList(row.tags ?? row.categories);
-        const categoryStr =
-          typeof row.category === 'string' && row.category.trim()
-            ? row.category.trim()
-            : '';
-        const descriptionStr =
-          typeof row.description === 'string' && row.description.trim()
-            ? row.description.trim()
-            : '';
-
-        const rawLogo =
-          typeof row.logo_url === 'string' && row.logo_url.trim()
-            ? row.logo_url.trim()
-            : typeof row.logo === 'string' && row.logo.trim()
-              ? row.logo.trim()
-              : '';
-        const offerTextStr =
-          typeof row.offer_text === 'string' && row.offer_text.trim()
-            ? row.offer_text.trim()
-            : typeof row.offer === 'string' && row.offer.trim()
-              ? row.offer.trim()
-              : '';
-        const ratingCountVal =
-          row.rating_count !== undefined && row.rating_count !== null && String(row.rating_count).trim() !== ''
-            ? (row.rating_count as string | number)
-            : row.reviews_count !== undefined && row.reviews_count !== null && String(row.reviews_count).trim() !== ''
-              ? (row.reviews_count as string | number)
-              : null;
-
-        return {
-          id: String(row.id),
-          name: String(row.name || 'Bathinda Kitchen'),
-          locality: String(row.locality || row.area || row.address || 'Bathinda'),
-          cuisines: cuisinesList,
-          category: categoryStr || undefined,
-          tags: tagsList.length > 0 ? tagsList : undefined,
-          description: descriptionStr || undefined,
-          image_url: rawImage,
-          logo_url: rawLogo || null,
-          offer_text: offerTextStr || null,
-          is_open: isOpen,
-          rating: Number(row.rating) || 4.2,
-          rating_count: ratingCountVal,
-          delivery_time: timeStr,
-          min_order: Number(row.min_order) || 99,
-          is_pure_veg: isPureVeg,
-          starting_price: Number(row.starting_price) || 99,
-          delivery_minutes_max: maxMin,
-          latitude:
-            row.latitude != null && Number.isFinite(Number(row.latitude))
-              ? Number(row.latitude)
-              : null,
-          longitude:
-            row.longitude != null && Number.isFinite(Number(row.longitude))
-              ? Number(row.longitude)
-              : null,
-          paired_grocery_store_id: row.paired_grocery_store_id
-            ? String(row.paired_grocery_store_id)
-            : null,
-        };
-      })
-      .sort((a, b) => {
-        if (a.is_open !== b.is_open) return a.is_open ? -1 : 1;
-        if (b.rating !== a.rating) return b.rating - a.rating;
-        return a.name.localeCompare(b.name);
-      });
+    const mapped = sortRestaurants(
+      data.map((row) => mapRestaurantRow(row as Record<string, unknown>))
+    );
 
     saveRestaurantsCache(mapped);
     return mapped;
@@ -1799,6 +1830,53 @@ export function subscribeToCustomerOrders(
 
   return () => {
     window.removeEventListener('bathindabite-orders-updated', handleLocalEvent);
+    void supabase?.removeChannel(channel);
+  };
+}
+
+export interface RestaurantRealtimePayload {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  restaurant?: Restaurant;
+  oldId?: string;
+}
+
+export function subscribeToRestaurants(
+  onRestaurantsChanged: (change: RestaurantRealtimePayload) => void
+): () => void {
+  if (!supabase) {
+    return () => {};
+  }
+
+  realtimeChannelCounter += 1;
+  const channelName = `restaurants-live-${realtimeChannelCounter}`;
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'restaurants',
+      },
+      (payload) => {
+        const eventType = payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+        if (eventType === 'DELETE') {
+          const oldId =
+            payload.old && typeof payload.old === 'object' && 'id' in payload.old
+              ? String((payload.old as Record<string, unknown>).id || '')
+              : '';
+          onRestaurantsChanged({ eventType: 'DELETE', oldId });
+          return;
+        }
+        if (payload.new && typeof payload.new === 'object') {
+          const mapped = mapRestaurantRow(payload.new as Record<string, unknown>);
+          onRestaurantsChanged({ eventType, restaurant: mapped });
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
     void supabase?.removeChannel(channel);
   };
 }

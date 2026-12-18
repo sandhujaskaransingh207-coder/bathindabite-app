@@ -23,6 +23,9 @@ create table if not exists public.restaurants (
   cuisines text[] not null default '{}',
   image_url text not null,
   is_open boolean not null default true,
+  is_online boolean not null default true,
+  open_time text,
+  close_time text,
   rating numeric(2,1) not null default 4.2,
   delivery_time text not null default '25-30 mins',
   min_order integer not null default 99,
@@ -143,6 +146,9 @@ alter table public.orders add column if not exists delivery_gst numeric(10,2);
 alter table public.orders add column if not exists platform_gst numeric(10,2);
 alter table public.orders add column if not exists total_gst numeric(10,2);
 alter table public.orders add column if not exists rider_payout numeric(10,2);
+alter table public.restaurants add column if not exists is_online boolean not null default true;
+alter table public.restaurants add column if not exists open_time text;
+alter table public.restaurants add column if not exists close_time text;
 alter table public.orders alter column item_total type numeric(10,2);
 alter table public.orders alter column delivery_fee type numeric(10,2);
 alter table public.orders alter column platform_fee type numeric(10,2);
@@ -207,7 +213,8 @@ alter table public.app_settings enable row level security;
 drop policy if exists "Public read app_settings" on public.app_settings;
 create policy "Public read app_settings" on public.app_settings for select using (true);
 
--- Enable Supabase Realtime for live order tracking
+-- Enable Supabase Realtime for live restaurant status & order tracking
+alter publication supabase_realtime add table public.restaurants;
 alter publication supabase_realtime add table public.orders;
 
 -- Sample Bathinda Restaurants Seed Data
