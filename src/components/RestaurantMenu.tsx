@@ -26,6 +26,7 @@ import {
   getCustomerAppPrice,
   getItemSellingPrice,
   getMenuItemPriceMetrics,
+  isCustomisablePortionItem,
   PriceComparisonLine,
 } from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
@@ -184,7 +185,9 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   }, [offersList.length]);
 
   const getQty = (itemId: string) =>
-    cart.find((c) => c.item.id === itemId)?.quantity || 0;
+    cart
+      .filter((c) => (c.item.base_item_id || c.item.id) === itemId)
+      .reduce((sum, c) => sum + c.quantity, 0);
 
   const hasAnyRecommended = useMemo(
     () => items.some((item) => Boolean(item.is_recommended) || (item.order_count ?? 0) > 0),
@@ -527,9 +530,14 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setSearchQuery('');
   };
 
-  const renderAddControl = (item: MenuItem, size: 'sm' | 'md' = 'md') => {
+  const renderAddControl = (
+    item: MenuItem,
+    size: 'sm' | 'md' = 'md',
+    customisableTextClass = 'text-neutral-500'
+  ) => {
     const qty = getQty(item.id);
     const isAvailable = item.is_available !== false && item.in_stock !== false;
+    const showCustomisableLabel = isAvailable && isCustomisablePortionItem(item);
 
     if (!isAvailable) {
       return (
@@ -545,61 +553,88 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
 
     if (!restaurantIsOpen) {
       return (
-        <button
-          type="button"
-          aria-disabled="true"
-          title="Restaurant is currently closed"
-          onClick={triggerClosedToast}
-          className={`${
-            size === 'sm'
-              ? 'min-h-[34px] min-w-[76px] px-3.5 text-xs'
-              : 'min-h-[38px] min-w-[92px] px-5 text-[13px]'
-          } rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-400 font-extrabold uppercase shadow-xs cursor-not-allowed flex items-center justify-center`}
-        >
-          ADD
-        </button>
+        <div className="flex flex-col items-center">
+          <button
+            type="button"
+            aria-disabled="true"
+            title="Restaurant is currently closed"
+            onClick={triggerClosedToast}
+            className={`${
+              size === 'sm'
+                ? 'min-h-[34px] min-w-[76px] px-3.5 text-xs'
+                : 'min-h-[38px] min-w-[92px] px-5 text-[13px]'
+            } rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-400 font-extrabold uppercase shadow-xs cursor-not-allowed flex items-center justify-center`}
+          >
+            ADD
+          </button>
+          {showCustomisableLabel && (
+            <span
+              className={`mt-1 text-[10px] font-medium leading-none tracking-tight ${customisableTextClass}`}
+            >
+              Customisable
+            </span>
+          )}
+        </div>
       );
     }
 
     if (qty === 0) {
       return (
-        <button
-          type="button"
-          onClick={() => onAddItem(item)}
-          className={`${
-            size === 'sm'
-              ? 'min-h-[34px] min-w-[76px] px-3.5 text-xs'
-              : 'min-h-[38px] min-w-[92px] px-5 text-[13px]'
-          } rounded-xl bg-white border border-neutral-200/90 text-[#1BA672] font-extrabold uppercase shadow-md active:scale-95 transition-transform flex items-center justify-center`}
-        >
-          ADD
-        </button>
+        <div className="flex flex-col items-center">
+          <button
+            type="button"
+            onClick={() => onAddItem(item)}
+            className={`${
+              size === 'sm'
+                ? 'min-h-[34px] min-w-[76px] px-3.5 text-xs'
+                : 'min-h-[38px] min-w-[92px] px-5 text-[13px]'
+            } rounded-xl bg-white border border-neutral-200/90 text-[#1BA672] font-extrabold uppercase shadow-md active:scale-95 transition-transform flex items-center justify-center`}
+          >
+            ADD
+          </button>
+          {showCustomisableLabel && (
+            <span
+              className={`mt-1 text-[10px] font-medium leading-none tracking-tight ${customisableTextClass}`}
+            >
+              Customisable
+            </span>
+          )}
+        </div>
       );
     }
 
     return (
-      <div
-        className={`${
-          size === 'sm' ? 'min-h-[34px] min-w-[82px]' : 'min-h-[38px] min-w-[92px]'
-        } rounded-xl bg-[#1BA672] text-white shadow-md flex items-center justify-between px-1.5`}
-      >
-        <button
-          type="button"
-          onClick={() => onDecrementItem(item.id)}
-          aria-label="Remove one"
-          className="w-7 h-7 flex items-center justify-center active:scale-90"
+      <div className="flex flex-col items-center">
+        <div
+          className={`${
+            size === 'sm' ? 'min-h-[34px] min-w-[82px]' : 'min-h-[38px] min-w-[92px]'
+          } rounded-xl bg-[#1BA672] text-white shadow-md flex items-center justify-between px-1.5`}
         >
-          <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
-        </button>
-        <span className="text-xs font-extrabold tabular-nums">{qty}</span>
-        <button
-          type="button"
-          onClick={() => onAddItem(item)}
-          aria-label="Add one more"
-          className="w-7 h-7 flex items-center justify-center active:scale-90"
-        >
-          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-        </button>
+          <button
+            type="button"
+            onClick={() => onDecrementItem(item.id)}
+            aria-label="Remove one"
+            className="w-7 h-7 flex items-center justify-center active:scale-90"
+          >
+            <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+          </button>
+          <span className="text-xs font-extrabold tabular-nums">{qty}</span>
+          <button
+            type="button"
+            onClick={() => onAddItem(item)}
+            aria-label="Add one more"
+            className="w-7 h-7 flex items-center justify-center active:scale-90"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          </button>
+        </div>
+        {showCustomisableLabel && (
+          <span
+            className={`mt-1 text-[10px] font-medium leading-none tracking-tight ${customisableTextClass}`}
+          >
+            Customisable
+          </span>
+        )}
       </div>
     );
   };
@@ -1324,7 +1359,9 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                               </span>
                             </div>
 
-                            <div className="shrink-0">{renderAddControl(item, 'sm')}</div>
+                            <div className="shrink-0">
+                              {renderAddControl(item, 'sm', 'text-white/80')}
+                            </div>
                           </div>
                         </div>
                       </div>

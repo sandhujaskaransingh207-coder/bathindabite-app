@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Layers, LocateFixed, Map as MapIcon, MapPin } from 'lucide-react';
+import {
+  Layers,
+  LocateFixed,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import {
   BATHINDA_CENTER,
   getCurrentGPSPosition,
@@ -24,9 +32,13 @@ interface LeafletDoorstepPickerProps {
   isOpen?: boolean;
   autoDetectOnMount?: boolean;
   heightClassName?: string;
+  fullHeight?: boolean;
+  largePin?: boolean;
   externalCenter?: { lat: number; lng: number; nonce: number } | null;
   onPinResolved: (result: DoorstepPinResult) => void;
   onCoordsChange?: (lat: number, lng: number) => void;
+  onUserDragPin?: (lat: number, lng: number) => void;
+  onExpandMap?: () => void;
 }
 
 type MapLayerMode = 'satellite' | 'standard';
@@ -37,9 +49,13 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   isOpen = true,
   autoDetectOnMount = false,
   heightClassName = 'h-52',
+  fullHeight = false,
+  largePin = false,
   externalCenter,
   onPinResolved,
   onCoordsChange,
+  onUserDragPin,
+  onExpandMap,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -47,14 +63,17 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   const satelliteLabelsLayerRef = useRef<L.TileLayer | null>(null);
   const standardLayerRef = useRef<L.TileLayer | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
+  const skipResetTimerRef = useRef<number | null>(null);
   const geocodeSeqRef = useRef(0);
   const sourceModeRef = useRef<'gps' | 'manual'>('manual');
   const skipNextMoveEndReverseRef = useRef(false);
   const onPinResolvedRef = useRef(onPinResolved);
   const onCoordsChangeRef = useRef(onCoordsChange);
+  const onUserDragPinRef = useRef(onUserDragPin);
 
   onPinResolvedRef.current = onPinResolved;
   onCoordsChangeRef.current = onCoordsChange;
+  onUserDragPinRef.current = onUserDragPin;
 
   const startLat = initialLat ?? BATHINDA_CENTER.lat;
   const startLng = initialLng ?? BATHINDA_CENTER.lng;
@@ -97,6 +116,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
     try {
       const live = await getCurrentGPSPosition();
       sourceModeRef.current = 'gps';
+      skipNextMoveEndReverseRef.current = false;
       setCoords(live);
       onCoordsChangeRef.current?.(live.lat, live.lng);
 
@@ -107,13 +127,8 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       await resolveCoordinates(live.lat, live.lng, 'gps');
     } catch {
       setGpsNotice(
-        'GPS permission unavailable. Drag the satellite map to place the pin on your Bathinda rooftop or front gate.'
+        'GPS is off—select your Bathinda locality below or drag the pin to your gate.'
       );
-      const map = mapInstanceRef.current;
-      if (map) {
-        const c = map.getCenter();
-        void resolveCoordinates(c.lat, c.lng, 'manual');
-      }
     } finally {
       setLocatingGPS(false);
     }
@@ -160,9 +175,21 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
     satelliteLabels.addTo(map);
     satelliteLabels.bringToFront();
 
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
-
     mapInstanceRef.current = map;
+
+    map.on('dragstart', () => {
+      skipNextMoveEndReverseRef.current = false;
+      if (skipResetTimerRef.current) {
+        window.clearTimeout(skipResetTimerRef.current);
+        skipResetTimerRef.current = null;
+      }
+      sourceModeRef.current = 'manual';
+      setIsDragging(true);
+      const center = map.getCenter();
+      const dragLat = Number(center.lat.toFixed(6));
+      const dragLng = Number(center.lng.toFixed(6));
+      onUserDragPinRef.current?.(dragLat, dragLng);
+    });
 
     map.on('movestart', () => {
       if (!skipNextMoveEndReverseRef.current) {
@@ -199,7 +226,6 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       }, 420);
     });
 
-    // Ensure Leaflet calculates container dimensions cleanly after bottom-sheet/drawer opens
     const t1 = window.setTimeout(() => map.invalidateSize(), 60);
     const t2 = window.setTimeout(() => map.invalidateSize(), 260);
     const t3 = window.setTimeout(() => map.invalidateSize(), 520);
@@ -222,6 +248,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       window.clearTimeout(t3);
       observer?.disconnect();
       if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
+      if (skipResetTimerRef.current) window.clearTimeout(skipResetTimerRef.current);
       map.remove();
       mapInstanceRef.current = null;
       satelliteBaseLayerRef.current = null;
@@ -263,27 +290,38 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
 
   useEffect(() => {
     if (!externalCenter || !mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
     sourceModeRef.current = 'manual';
     skipNextMoveEndReverseRef.current = true;
     setCoords({
       lat: Number(externalCenter.lat.toFixed(6)),
       lng: Number(externalCenter.lng.toFixed(6)),
     });
-    mapInstanceRef.current.setView([externalCenter.lat, externalCenter.lng], 17, {
+    map.setView([externalCenter.lat, externalCenter.lng], 17, {
       animate: true,
     });
+    if (skipResetTimerRef.current) {
+      window.clearTimeout(skipResetTimerRef.current);
+    }
+    skipResetTimerRef.current = window.setTimeout(() => {
+      skipNextMoveEndReverseRef.current = false;
+    }, 650);
   }, [externalCenter?.nonce]);
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] font-semibold text-neutral-600">
-          Drag the satellite map to center the red pin on your front gate or rooftop
-        </p>
-      </div>
+    <div className={fullHeight ? 'h-full flex flex-col gap-2' : 'space-y-2'}>
+      {!fullHeight && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold text-neutral-600">
+            Drag the satellite map to center the red pin on your front gate or rooftop
+          </p>
+        </div>
+      )}
 
       <div
-        className={`relative w-full ${heightClassName} rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-900 shadow-inner`}
+        className={`relative w-full ${
+          fullHeight ? 'flex-1 min-h-0 rounded-none border-y' : `${heightClassName} rounded-2xl border`
+        } overflow-hidden border-neutral-200 bg-neutral-900 shadow-inner`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div ref={mapContainerRef} className="w-full h-full z-0" />
@@ -291,16 +329,29 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
         {/* Fixed Center Doorstep Pin */}
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
           <div className="relative flex flex-col items-center -translate-y-1/2">
+            {largePin && (
+              <div className="mb-1.5 rounded-lg bg-[#1C1C1C] text-white px-2.5 py-1 text-[11px] font-bold shadow-lg whitespace-nowrap">
+                Your order will be delivered here
+              </div>
+            )}
             <div
-              className={`w-10 h-10 rounded-full bg-[#E23744] text-white shadow-xl border-2 border-white flex items-center justify-center transition-transform duration-150 ${
+              className={`${
+                largePin ? 'w-13 h-13 border-[3px]' : 'w-10 h-10 border-2'
+              } rounded-full bg-[#E23744] text-white shadow-xl border-white flex items-center justify-center transition-transform duration-150 ${
                 isDragging ? '-translate-y-2 scale-110' : 'translate-y-0 scale-100'
               }`}
             >
-              <MapPin className="w-5 h-5 fill-white/25" />
+              <MapPin
+                className={`${largePin ? 'w-7 h-7' : 'w-5 h-5'} fill-white/25`}
+              />
             </div>
-            <div className="w-0.5 h-3 bg-[#E23744] shadow-sm" />
             <div
-              className={`w-2.5 h-2.5 rounded-full bg-[#E23744] ring-2 ring-white shadow-md transition-transform duration-150 ${
+              className={`${largePin ? 'w-1 h-4' : 'w-0.5 h-3'} bg-[#E23744] shadow-sm`}
+            />
+            <div
+              className={`${
+                largePin ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'
+              } rounded-full bg-[#E23744] ring-2 ring-white shadow-md transition-transform duration-150 ${
                 isDragging ? 'scale-75 opacity-75' : 'scale-100 opacity-100'
               }`}
             />
@@ -346,19 +397,56 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
           )}
         </button>
 
-        {/* Live customer_lat & customer_lng Coordinates Readout */}
+        {/* Custom Zoom +/- Buttons (Right Edge) */}
+        <div className="absolute top-14 right-2.5 z-20 flex flex-col rounded-xl bg-white/95 backdrop-blur-sm border border-neutral-200 shadow-md overflow-hidden">
+          <button
+            type="button"
+            onClick={() => mapInstanceRef.current?.zoomIn()}
+            aria-label="Zoom in map"
+            className="w-8 h-8 flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 active:scale-95 border-b border-neutral-200"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => mapInstanceRef.current?.zoomOut()}
+            aria-label="Zoom out map"
+            className="w-8 h-8 flex items-center justify-center text-[#1C1C1C] hover:bg-neutral-100 active:scale-95"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Live Pin Coordinates Readout (Bottom-Left) */}
         <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-lg bg-[#1C1C1C]/85 text-white px-2.5 py-1 text-[10px] font-mono tabular-nums backdrop-blur-xs">
           {geocoding
             ? 'Finding street...'
             : `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`}
         </div>
+
+        {/* Expand Map to Adjust Pin Button (Bottom-Right) */}
+        {onExpandMap && (
+          <button
+            type="button"
+            onClick={onExpandMap}
+            className="absolute bottom-2.5 right-2.5 z-20 min-h-[34px] px-2.5 py-1.5 rounded-xl bg-white/95 backdrop-blur-sm border border-neutral-200 shadow-md text-[11px] font-bold text-[#1C1C1C] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-[#E23744] shrink-0" />
+            <span className="whitespace-nowrap">Expand Map to Adjust Pin</span>
+          </button>
+        )}
       </div>
 
       {gpsNotice && (
-        <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+        <p
+          className={`text-[11px] font-medium text-neutral-600 bg-neutral-100 border border-neutral-200/80 rounded-xl px-3 py-1.5 ${
+            fullHeight ? 'mx-3' : ''
+          }`}
+        >
           {gpsNotice}
         </p>
       )}
     </div>
   );
 };
+

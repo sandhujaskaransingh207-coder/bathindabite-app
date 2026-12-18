@@ -956,8 +956,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     const fetchedCoords = fetchedRestCoords[order.restaurant_id];
     const localityFallback = LOCALITY_COORDS[order.locality] || BATHINDA_CENTER;
 
-    const custLat = order.latitude ?? localityFallback.lat;
-    const custLng = order.longitude ?? localityFallback.lng;
+    const custLat = order.delivery_lat ?? order.latitude ?? localityFallback.lat;
+    const custLng = order.delivery_lng ?? order.longitude ?? localityFallback.lng;
     const restLat =
       order.restaurant_lat ??
       restMeta?.latitude ??

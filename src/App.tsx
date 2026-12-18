@@ -3,7 +3,12 @@ import { ChevronRight, Home, ReceiptText, Search, Trash2, User } from 'lucide-re
 import { HomeFeed } from './components/HomeFeed';
 import { LoginScreen } from './components/LoginScreen';
 import { OrdersScreen } from './components/OrdersScreen';
-import { getItemSellingPrice } from './components/PriceComparisonLine';
+import {
+  buildPortionMenuItem,
+  getItemSellingPrice,
+  isCustomisablePortionItem,
+} from './components/PriceComparisonLine';
+import { PortionSelectorSheet } from './components/PortionSelectorSheet';
 import { ProfileScreen } from './components/ProfileScreen';
 import { ReplaceCartSheet } from './components/ReplaceCartSheet';
 import { RestaurantMenu } from './components/RestaurantMenu';
@@ -144,6 +149,7 @@ export default function App() {
   const [pendingReplaceItems, setPendingReplaceItems] = useState<
     { item: MenuItem; quantity: number }[] | null
   >(null);
+  const [customisingItem, setCustomisingItem] = useState<MenuItem | null>(null);
   const [showCartSheet, setShowCartSheet] = useState(false);
   const [hasOpenedCartSheet, setHasOpenedCartSheet] = useState(false);
   const [activeOrderCount, setActiveOrderCount] = useState(0);
@@ -208,12 +214,17 @@ export default function App() {
         syncRestaurants();
       }
     };
+    const handleOnline = () => {
+      syncRestaurants();
+    };
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       cancelled = true;
       unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -456,7 +467,7 @@ export default function App() {
     }
   }, [cartItemCount]);
 
-  const handleAddItem = (item: MenuItem) => {
+  const addResolvedItemToCart = (item: MenuItem) => {
     const itemRestaurant =
       restaurantMap.get(item.restaurant_id) ||
       (liveSelectedRestaurant &&
@@ -490,6 +501,26 @@ export default function App() {
       }
       return [...prev, { item, quantity: 1 }];
     });
+  };
+
+  const handleAddItem = (item: MenuItem) => {
+    const itemRestaurant =
+      restaurantMap.get(item.restaurant_id) ||
+      (liveSelectedRestaurant &&
+      (liveSelectedRestaurant.id === item.restaurant_id ||
+        liveSelectedRestaurant.restaurant_id === item.restaurant_id)
+        ? liveSelectedRestaurant
+        : undefined);
+    if (itemRestaurant && !isRestaurantOpen(itemRestaurant)) return;
+    if (item.is_available === false || item.in_stock === false) return;
+
+    if (!item.selected_portion && isCustomisablePortionItem(item)) {
+      triggerHaptic(12);
+      setCustomisingItem(item);
+      return;
+    }
+
+    addResolvedItemToCart(item);
   };
 
   const handleReorderItems = (entries: { item: MenuItem; quantity: number }[]) => {
@@ -550,8 +581,21 @@ export default function App() {
   const handleDecrementItem = (itemId: string) => {
     setShowCartBar(true);
     setCart((prev) => {
+      let targetIndex = prev.findIndex((c) => c.item.id === itemId);
+      if (targetIndex === -1) {
+        for (let i = prev.length - 1; i >= 0; i -= 1) {
+          if ((prev[i].item.base_item_id || prev[i].item.id) === itemId) {
+            targetIndex = i;
+            break;
+          }
+        }
+      }
+      if (targetIndex === -1) return prev;
+
       const next = prev
-        .map((c) => (c.item.id === itemId ? { ...c, quantity: c.quantity - 1 } : c))
+        .map((c, idx) =>
+          idx === targetIndex ? { ...c, quantity: c.quantity - 1 } : c
+        )
         .filter((c) => c.quantity > 0);
       if (next.length === 0) {
         setCartRestaurantId(null);
@@ -930,6 +974,15 @@ export default function App() {
               </Suspense>
             )}
 
+            <PortionSelectorSheet
+              item={customisingItem}
+              onClose={() => setCustomisingItem(null)}
+              onConfirmPortion={(baseItem, portion) => {
+                setCustomisingItem(null);
+                addResolvedItemToCart(buildPortionMenuItem(baseItem, portion));
+              }}
+            />
+
             <ReplaceCartSheet
               isOpen={Boolean(pendingReplaceItems && pendingReplaceItems.length > 0)}
               existingRestaurantName={
@@ -969,7 +1022,7 @@ export default function App() {
                   onLocationUpdated={(loc) => setLocation(loc)}
                   onIncrementItem={(itemId) => {
                     const found = cart.find((c) => c.item.id === itemId);
-                    if (found) handleAddItem(found.item);
+                    if (found) addResolvedItemToCart(found.item);
                   }}
                   onDecrementItem={handleDecrementItem}
                   onRemoveItem={handleRemoveItem}

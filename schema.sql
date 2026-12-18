@@ -52,6 +52,9 @@ create table if not exists public.menu_items (
   image_url text not null,
   in_stock boolean not null default true,
   is_recommended boolean not null default false,
+  half_price numeric(10,2),
+  full_price numeric(10,2),
+  is_customisable boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -70,6 +73,8 @@ create table if not exists public.orders (
   locality text not null,
   latitude double precision,
   longitude double precision,
+  delivery_lat double precision,
+  delivery_lng double precision,
   maps_link text,
   items_json jsonb not null default '[]'::jsonb,
   items jsonb not null default '[]'::jsonb,
@@ -140,6 +145,9 @@ alter table public.orders add column if not exists delivered_at timestamptz;
 alter table public.menu_items add column if not exists app_price integer;
 alter table public.menu_items add column if not exists discount_price integer;
 alter table public.menu_items add column if not exists other_app_price integer;
+alter table public.menu_items add column if not exists half_price numeric(10,2);
+alter table public.menu_items add column if not exists full_price numeric(10,2);
+alter table public.menu_items add column if not exists is_customisable boolean not null default false;
 alter table public.orders add column if not exists food_subtotal numeric(10,2);
 alter table public.orders add column if not exists food_gst numeric(10,2);
 alter table public.orders add column if not exists delivery_gst numeric(10,2);
@@ -149,6 +157,8 @@ alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.restaurants add column if not exists is_online boolean not null default true;
 alter table public.restaurants add column if not exists open_time text;
 alter table public.restaurants add column if not exists close_time text;
+alter table public.orders add column if not exists delivery_lat double precision;
+alter table public.orders add column if not exists delivery_lng double precision;
 alter table public.orders alter column item_total type numeric(10,2);
 alter table public.orders alter column delivery_fee type numeric(10,2);
 alter table public.orders alter column platform_fee type numeric(10,2);

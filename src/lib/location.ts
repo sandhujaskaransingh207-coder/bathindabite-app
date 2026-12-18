@@ -9,16 +9,21 @@ export const BATHINDA_CENTER = {
 };
 
 export const LOCALITY_COORDS: Record<string, { lat: number; lng: number }> = {
-  'Model Town Phase 1': { lat: 30.2072, lng: 74.9565 },
-  'Model Town Phase 2': { lat: 30.2015, lng: 74.9628 },
-  'Model Town Phase 3': { lat: 30.1972, lng: 74.9694 },
+  'Model Town Phase 1': { lat: 30.2035, lng: 74.9559 },
+  'Model Town Phase 2': { lat: 30.1992, lng: 74.9618 },
+  'Model Town Phase 3': { lat: 30.1955, lng: 74.9685 },
   'Ajit Road': { lat: 30.2134, lng: 74.9502 },
   'Bibiwala Road': { lat: 30.2238, lng: 74.9608 },
-  'Goniana Road': { lat: 30.2312, lng: 74.9438 },
-  'Bhagu Road': { lat: 30.2036, lng: 74.9488 },
   'Power House Road': { lat: 30.2185, lng: 74.9542 },
+  'Goniana Road': { lat: 30.2312, lng: 74.9438 },
+  'Civil Lines': { lat: 30.2148, lng: 74.9415 },
+  'Bhagu Road': { lat: 30.2036, lng: 74.9488 },
+  'Parasram Nagar': { lat: 30.2065, lng: 74.9295 },
   'Thermal Colony': { lat: 30.2368, lng: 74.9315 },
   'Green City': { lat: 30.1905, lng: 74.9512 },
+  'Cantt Area': { lat: 30.1985, lng: 74.9965 },
+  'Barnala Bypass': { lat: 30.2180, lng: 74.9825 },
+  'Mall Road': { lat: 30.2112, lng: 74.9455 },
 };
 
 export function loadSavedLocation(): LocationData | null {
@@ -43,14 +48,27 @@ export function matchBathindaLocality(text: string): string {
   const lower = text.toLowerCase();
   const matched = BATHINDA_LOCALITIES.find((loc) => lower.includes(loc.toLowerCase()));
   if (matched) return matched;
-  if (lower.includes('model town')) return 'Model Town Phase 1';
+  if (lower.includes('model town')) {
+    if (lower.includes('3') || lower.includes('three') || lower.includes('iii')) {
+      return 'Model Town Phase 3';
+    }
+    if (lower.includes('2') || lower.includes('two') || lower.includes('ii')) {
+      return 'Model Town Phase 2';
+    }
+    return 'Model Town Phase 1';
+  }
   if (lower.includes('ajit')) return 'Ajit Road';
   if (lower.includes('bibiwala')) return 'Bibiwala Road';
-  if (lower.includes('goniana')) return 'Goniana Road';
-  if (lower.includes('bhagu')) return 'Bhagu Road';
   if (lower.includes('power house')) return 'Power House Road';
+  if (lower.includes('goniana')) return 'Goniana Road';
+  if (lower.includes('civil lines')) return 'Civil Lines';
+  if (lower.includes('bhagu')) return 'Bhagu Road';
+  if (lower.includes('parasram') || lower.includes('multania')) return 'Parasram Nagar';
   if (lower.includes('thermal')) return 'Thermal Colony';
   if (lower.includes('green city')) return 'Green City';
+  if (lower.includes('cantt') || lower.includes('cantonment')) return 'Cantt Area';
+  if (lower.includes('barnala')) return 'Barnala Bypass';
+  if (lower.includes('mall road') || lower.includes('dhobi bazar')) return 'Mall Road';
   return 'Model Town Phase 1';
 }
 
@@ -72,17 +90,22 @@ export function resolveBathindaLocalityFromText(
   }
   if (lower.includes('ajit')) return 'Ajit Road';
   if (lower.includes('bibiwala')) return 'Bibiwala Road';
-  if (lower.includes('goniana')) return 'Goniana Road';
-  if (lower.includes('bhagu')) return 'Bhagu Road';
   if (lower.includes('power house')) return 'Power House Road';
+  if (lower.includes('goniana')) return 'Goniana Road';
+  if (lower.includes('civil lines')) return 'Civil Lines';
+  if (lower.includes('bhagu')) return 'Bhagu Road';
+  if (lower.includes('parasram') || lower.includes('multania')) return 'Parasram Nagar';
   if (lower.includes('thermal')) return 'Thermal Colony';
   if (lower.includes('green city')) return 'Green City';
+  if (lower.includes('cantt') || lower.includes('cantonment')) return 'Cantt Area';
+  if (lower.includes('barnala')) return 'Barnala Bypass';
+  if (lower.includes('mall road') || lower.includes('dhobi bazar')) return 'Mall Road';
   return fallbackLocality;
 }
 
 export async function geocodeBathindaAddress(
   rawAddress: string,
-  fallbackLocality = 'Model Town Phase 1',
+  selectedLocality = 'Model Town Phase 1',
   signal?: AbortSignal
 ): Promise<{
   lat: number;
@@ -91,15 +114,23 @@ export async function geocodeBathindaAddress(
   source: 'nominatim' | 'locality';
 }> {
   const cleanedInput = rawAddress.trim();
-  const matchedLocality = resolveBathindaLocalityFromText(cleanedInput, fallbackLocality);
+  const matchedLocality = resolveBathindaLocalityFromText(cleanedInput, selectedLocality);
+  const localityToUse = selectedLocality || matchedLocality;
 
-  const normalizedQuery = /bathinda/i.test(cleanedInput)
-    ? /punjab/i.test(cleanedInput)
-      ? cleanedInput
-      : `${cleanedInput}, Punjab`
-    : cleanedInput
-      ? `${cleanedInput}, Bathinda, Punjab`
-      : `${matchedLocality}, Bathinda, Punjab`;
+  const hasLocalityInInput =
+    Boolean(localityToUse) &&
+    cleanedInput.toLowerCase().includes(localityToUse.toLowerCase());
+
+  const primaryQuery = cleanedInput
+    ? [
+        cleanedInput,
+        !hasLocalityInInput && localityToUse ? localityToUse : null,
+        !/bathinda/i.test(cleanedInput) ? 'Bathinda' : null,
+        !/punjab/i.test(cleanedInput) ? 'Punjab' : null,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : `${localityToUse}, Bathinda, Punjab`;
 
   const tryNominatim = async (queryText: string) => {
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&viewbox=74.82,30.30,75.08,30.12&q=${encodeURIComponent(queryText)}`;
@@ -124,26 +155,45 @@ export async function geocodeBathindaAddress(
   };
 
   try {
-    const primaryMatch = await tryNominatim(normalizedQuery);
+    const primaryMatch = await tryNominatim(primaryQuery);
     if (primaryMatch) {
       return {
         lat: primaryMatch.lat,
         lng: primaryMatch.lng,
         locality: resolveBathindaLocalityFromText(
           `${cleanedInput} ${primaryMatch.displayName}`,
-          matchedLocality
+          localityToUse
         ),
         source: 'nominatim',
       };
     }
 
-    if (matchedLocality && cleanedInput.toLowerCase() !== matchedLocality.toLowerCase()) {
-      const localityMatch = await tryNominatim(`${matchedLocality}, Bathinda, Punjab`);
+    if (cleanedInput && !hasLocalityInInput) {
+      const secondaryMatch = await tryNominatim(
+        /bathinda/i.test(cleanedInput)
+          ? `${cleanedInput}, Punjab`
+          : `${cleanedInput}, Bathinda, Punjab`
+      );
+      if (secondaryMatch) {
+        return {
+          lat: secondaryMatch.lat,
+          lng: secondaryMatch.lng,
+          locality: resolveBathindaLocalityFromText(
+            `${cleanedInput} ${secondaryMatch.displayName}`,
+            localityToUse
+          ),
+          source: 'nominatim',
+        };
+      }
+    }
+
+    if (localityToUse && cleanedInput.toLowerCase() !== localityToUse.toLowerCase()) {
+      const localityMatch = await tryNominatim(`${localityToUse}, Bathinda, Punjab`);
       if (localityMatch) {
         return {
           lat: localityMatch.lat,
           lng: localityMatch.lng,
-          locality: matchedLocality,
+          locality: localityToUse,
           source: 'nominatim',
         };
       }
@@ -152,11 +202,11 @@ export async function geocodeBathindaAddress(
     // Fallback to known Bathinda locality coordinates if Nominatim fails or aborts
   }
 
-  const fallbackCoords = LOCALITY_COORDS[matchedLocality] || BATHINDA_CENTER;
+  const fallbackCoords = LOCALITY_COORDS[localityToUse] || BATHINDA_CENTER;
   return {
     lat: fallbackCoords.lat,
     lng: fallbackCoords.lng,
-    locality: matchedLocality,
+    locality: localityToUse,
     source: 'locality',
   };
 }

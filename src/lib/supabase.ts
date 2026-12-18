@@ -19,16 +19,74 @@ import {
 } from './categoryMatch';
 import { isRestaurantOpen } from './restaurantAvailability';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+function cleanEnvValue(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+function isValidHttpUrl(value: string): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+const supabaseUrl = cleanEnvValue(import.meta.env.VITE_SUPABASE_URL);
+const supabaseAnonKey = cleanEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 export const isSupabaseConfigured = Boolean(
-  supabaseUrl && supabaseAnonKey && supabaseUrl.startsWith('http')
+  isValidHttpUrl(supabaseUrl) && supabaseAnonKey.length > 0
 );
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseAnonKey!)
+  ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
+
+function isNetworkFetchFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (!err || typeof err !== 'object') {
+    const msg = String(err || '').toLowerCase();
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('network request failed') ||
+      msg.includes('load failed')
+    );
+  }
+  const obj = err as { message?: unknown; details?: unknown; name?: unknown };
+  const combined = `${String(obj.name || '')} ${String(obj.message || '')} ${String(obj.details || '')}`.toLowerCase();
+  return (
+    combined.includes('failed to fetch') ||
+    combined.includes('networkerror') ||
+    combined.includes('network request failed') ||
+    combined.includes('load failed') ||
+    combined.includes('err_internet_disconnected') ||
+    combined.includes('err_name_not_resolved')
+  );
+}
+
+function logSupabaseIssue(context: string, err: unknown, extra?: Record<string, unknown>) {
+  if (isNetworkFetchFailure(err)) {
+    if (extra) {
+      console.warn(`${context} (network unavailable):`, err, extra);
+    } else {
+      console.warn(`${context} (network unavailable):`, err);
+    }
+    return;
+  }
+  if (extra) {
+    console.error(`${context}:`, err, extra);
+  } else {
+    console.error(`${context}:`, err);
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 const LOCAL_ORDERS_KEY = 'bathindabite_local_orders_v1';
 const LOCAL_CUSTOMER_KEY = 'bathindabite_customer_session_v1';
@@ -333,27 +391,29 @@ export async function upsertCustomerProfile(customer: {
       .single();
 
     if (error) {
-      console.error('Supabase customers profile upsert error:', error);
-      // Fallback if customer_lat/customer_lng columns haven't been added yet
-      const retry = await supabase
-        .from('customers')
-        .upsert(
-          {
-            phone: formattedPhone,
-            name: resolvedName,
-            saved_address: resolvedAddress,
-            locality: resolvedLocality,
-          },
-          { onConflict: 'phone' }
-        )
-        .select()
-        .single();
-      if (retry.error) {
-        console.error('Supabase customers profile fallback upsert error:', retry.error);
+      logSupabaseIssue('Supabase customers profile upsert error', error);
+      if (!isNetworkFetchFailure(error)) {
+        // Fallback if customer_lat/customer_lng columns haven't been added yet
+        const retry = await supabase
+          .from('customers')
+          .upsert(
+            {
+              phone: formattedPhone,
+              name: resolvedName,
+              saved_address: resolvedAddress,
+              locality: resolvedLocality,
+            },
+            { onConflict: 'phone' }
+          )
+          .select()
+          .single();
+        if (retry.error) {
+          logSupabaseIssue('Supabase customers profile fallback upsert error', retry.error);
+        }
       }
     }
   } catch (err) {
-    console.error('Supabase customers profile unexpected error:', err);
+    logSupabaseIssue('Supabase customers profile unexpected error', err);
   }
 }
 
@@ -380,7 +440,7 @@ export async function ensureCustomerRecord(
         .single();
 
       if (error) {
-        console.error('Supabase customers upsert error:', error);
+        logSupabaseIssue('Supabase customers upsert error', error);
 
         // Fallback lookup/insert if customers.phone has no UNIQUE constraint (42P10)
         if (error.code === '42P10') {
@@ -391,7 +451,7 @@ export async function ensureCustomerRecord(
             .maybeSingle();
 
           if (selectErr) {
-            console.error('Supabase customers fallback select error:', selectErr);
+            logSupabaseIssue('Supabase customers fallback select error', selectErr);
           } else if (existingRow) {
             customerRow = existingRow as Record<string, unknown>;
           } else {
@@ -402,7 +462,7 @@ export async function ensureCustomerRecord(
               .single();
 
             if (insertErr) {
-              console.error('Supabase customers fallback insert error:', insertErr);
+              logSupabaseIssue('Supabase customers fallback insert error', insertErr);
             } else if (insertedRow) {
               customerRow = insertedRow as Record<string, unknown>;
             }
@@ -447,7 +507,7 @@ export async function ensureCustomerRecord(
         return session;
       }
     } catch (err) {
-      console.error('Supabase ensureCustomerRecord unexpected error:', err);
+      logSupabaseIssue('Supabase ensureCustomerRecord unexpected error', err);
     }
   }
 
@@ -654,28 +714,56 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
     saveRestaurantsCache(SAMPLE_RESTAURANTS);
     return SAMPLE_RESTAURANTS;
   }
-  try {
-    const { data, error } = await supabase.from('restaurants').select('*');
 
-    if (error) {
-      console.error('Supabase restaurants query error:', error);
-      return getCachedRestaurants();
+  const getFallbackRestaurants = (): Restaurant[] => {
+    const cached = getCachedRestaurants();
+    if (cached.length > 0) return cached;
+    return SAMPLE_RESTAURANTS;
+  };
+
+  let lastError: unknown = null;
+  const maxAttempts = 3;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const { data, error } = await supabase.from('restaurants').select('*');
+
+      if (!error) {
+        if (!data || data.length === 0) {
+          return [];
+        }
+
+        const mapped = sortRestaurants(
+          data.map((row) => mapRestaurantRow(row as Record<string, unknown>))
+        );
+
+        saveRestaurantsCache(mapped);
+        return mapped;
+      }
+
+      lastError = error;
+      if (!isNetworkFetchFailure(error) || attempt === maxAttempts - 1) {
+        logSupabaseIssue('Supabase restaurants query error', error);
+        return getFallbackRestaurants();
+      }
+    } catch (err) {
+      lastError = err;
+      if (!isNetworkFetchFailure(err) || attempt === maxAttempts - 1) {
+        logSupabaseIssue('Supabase restaurants unexpected error', err);
+        return getFallbackRestaurants();
+      }
     }
 
-    if (!data || data.length === 0) {
-      return [];
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      break;
     }
-
-    const mapped = sortRestaurants(
-      data.map((row) => mapRestaurantRow(row as Record<string, unknown>))
-    );
-
-    saveRestaurantsCache(mapped);
-    return mapped;
-  } catch (err) {
-    console.error('Supabase restaurants unexpected error:', err);
-    return getCachedRestaurants();
+    await sleepMs(attempt === 0 ? 450 : 1000);
   }
+
+  if (lastError) {
+    logSupabaseIssue('Supabase restaurants query error', lastError);
+  }
+  return getFallbackRestaurants();
 }
 
 export async function fetchGroceryItems(
@@ -796,6 +884,22 @@ function mapMenuItemRow(row: Record<string, unknown>): MenuItem {
       row.order_count != null && Number.isFinite(Number(row.order_count))
         ? Math.max(0, Math.floor(Number(row.order_count)))
         : 0,
+    half_price:
+      row.half_price != null &&
+      Number.isFinite(Number(row.half_price)) &&
+      Number(row.half_price) > 0
+        ? Number(row.half_price)
+        : null,
+    full_price:
+      row.full_price != null &&
+      Number.isFinite(Number(row.full_price)) &&
+      Number(row.full_price) > 0
+        ? Number(row.full_price)
+        : null,
+    is_customisable:
+      typeof row.is_customisable === 'string'
+        ? row.is_customisable.trim().toLowerCase() === 'true'
+        : Boolean(row.is_customisable),
   };
 }
 
@@ -816,9 +920,15 @@ const MENU_ITEM_FULL_COLUMNS = [
   'category',
   'is_recommended',
   'order_count',
+  'half_price',
+  'full_price',
+  'is_customisable',
 ];
 
 const OPTIONAL_MENU_ITEM_COLUMNS = [
+  'half_price',
+  'full_price',
+  'is_customisable',
   'image',
   'is_available',
   'in_stock',
@@ -909,8 +1019,11 @@ export async function fetchMenuItemsByRestaurant(
   }
 
   const client = supabase;
+  const cachedItems = getCachedMenuCache()[restaurantId] || [];
+  const sampleFallbackItems = SAMPLE_MENU_ITEMS.filter((m) => m.restaurant_id === restaurantId);
+
   try {
-    const { rows, error } = await executeMenuItemsQuery(
+    let result = await executeMenuItemsQuery(
       (selectCols) =>
         client
           .from('menu_items')
@@ -919,11 +1032,33 @@ export async function fetchMenuItemsByRestaurant(
       false
     );
 
+    if (result.error && isNetworkFetchFailure(result.error)) {
+      await sleepMs(450);
+      result = await executeMenuItemsQuery(
+        (selectCols) =>
+          client
+            .from('menu_items')
+            .select(selectCols)
+            .eq('restaurant_id', restaurantId),
+        false
+      );
+    }
+
+    const { rows, error } = result;
+
     if (error) {
-      console.error('Supabase menu_items query error:', error, { restaurantId });
+      logSupabaseIssue('Supabase menu_items query error', error, { restaurantId });
+      if (cachedItems.length > 0) {
+        return { items: cachedItems, error: null };
+      }
+      if (sampleFallbackItems.length > 0 && isNetworkFetchFailure(error)) {
+        return { items: sampleFallbackItems, error: null };
+      }
       return {
         items: [],
-        error: error.message || 'Unable to load menu items from Supabase.',
+        error: isNetworkFetchFailure(error)
+          ? 'Unable to reach server right now. Check your internet connection and retry.'
+          : error.message || 'Unable to load menu items from Supabase.',
       };
     }
 
@@ -939,7 +1074,13 @@ export async function fetchMenuItemsByRestaurant(
       error: null,
     };
   } catch (err) {
-    console.error('Supabase menu_items unexpected error:', err, { restaurantId });
+    logSupabaseIssue('Supabase menu_items unexpected error', err, { restaurantId });
+    if (cachedItems.length > 0) {
+      return { items: cachedItems, error: null };
+    }
+    if (sampleFallbackItems.length > 0 && isNetworkFetchFailure(err)) {
+      return { items: sampleFallbackItems, error: null };
+    }
     return {
       items: [],
       error:
@@ -989,7 +1130,7 @@ export async function fetchMenuItemsByIds(
 
     if (error || !rows) {
       if (error) {
-        console.error('Supabase fetchMenuItemsByIds error:', error);
+        logSupabaseIssue('Supabase fetchMenuItemsByIds error', error);
       }
       return map;
     }
@@ -1000,7 +1141,7 @@ export async function fetchMenuItemsByIds(
     }
     return map;
   } catch (err) {
-    console.error('Supabase fetchMenuItemsByIds unexpected error:', err);
+    logSupabaseIssue('Supabase fetchMenuItemsByIds unexpected error', err);
     return map;
   }
 }
@@ -1037,10 +1178,12 @@ export async function searchLiveMenuItems(
     );
 
     if (error) {
-      console.error('Supabase live search query error:', error, { query: trimmed });
+      logSupabaseIssue('Supabase live search query error', error, { query: trimmed });
       return {
         items: [],
-        error: error.message || 'Failed to search menu items.',
+        error: isNetworkFetchFailure(error)
+          ? 'Unable to search dishes right now. Check your connection.'
+          : error.message || 'Failed to search menu items.',
       };
     }
 
@@ -1053,7 +1196,7 @@ export async function searchLiveMenuItems(
       error: null,
     };
   } catch (err) {
-    console.error('Supabase live search unexpected error:', err, { query: trimmed });
+    logSupabaseIssue('Supabase live search unexpected error', err, { query: trimmed });
     return {
       items: [],
       error:
@@ -1110,7 +1253,7 @@ export async function fetchMenuItemsByCategory(
     );
 
     if (error) {
-      console.error('Supabase category menu_items query error:', error, {
+      logSupabaseIssue('Supabase category menu_items query error', error, {
         categoryId: trimmed,
         mode,
       });
@@ -1175,7 +1318,7 @@ export async function fetchMenuItemsByCategory(
       error: combinedItems.length === 0 ? firstError : null,
     };
   } catch (err) {
-    console.error('Supabase category menu_items unexpected error:', err, { categoryId: trimmed });
+    logSupabaseIssue('Supabase category menu_items unexpected error', err, { categoryId: trimmed });
     return {
       items: [],
       restaurantIds: [],
@@ -1221,6 +1364,8 @@ type OrderLifecycleMeta = Partial<
     | 'restaurant_address'
     | 'restaurant_lat'
     | 'restaurant_lng'
+    | 'delivery_lat'
+    | 'delivery_lng'
     | 'accepted_at'
     | 'ready_at'
     | 'rider_alerted_at'
@@ -1287,6 +1432,8 @@ const OPTIONAL_ORDER_COLUMNS = [
   'total_gst',
   'customer_lat',
   'customer_lng',
+  'delivery_lat',
+  'delivery_lng',
   'pickup_pin',
   'rider_id',
   'rider_name',
@@ -1362,8 +1509,10 @@ export async function createOrder(
       locality: payload.locality,
       latitude: payload.latitude,
       longitude: payload.longitude,
-      customer_lat: payload.latitude,
-      customer_lng: payload.longitude,
+      delivery_lat: payload.delivery_lat ?? payload.latitude,
+      delivery_lng: payload.delivery_lng ?? payload.longitude,
+      customer_lat: payload.delivery_lat ?? payload.latitude,
+      customer_lng: payload.delivery_lng ?? payload.longitude,
       maps_link: payload.maps_link,
       items_json: normalizedItems,
       items: normalizedItems,
@@ -1478,6 +1627,8 @@ export async function createOrder(
       restaurant_address: payload.restaurant_address ?? null,
       restaurant_lat: payload.restaurant_lat ?? null,
       restaurant_lng: payload.restaurant_lng ?? null,
+      delivery_lat: payload.delivery_lat ?? payload.latitude,
+      delivery_lng: payload.delivery_lng ?? payload.longitude,
       delivery_fee: payload.delivery_fee,
       distance_km: payload.distance_km ?? null,
       rider_payout: payload.rider_payout ?? payload.delivery_fee,
@@ -1498,6 +1649,8 @@ export async function createOrder(
   writeLocalOrders([fallbackOrder, ...current]);
   saveOrderMeta([fallbackOrder.id, generatedOrderId], {
     pickup_pin: pickupPin,
+    delivery_lat: payload.delivery_lat ?? payload.latitude,
+    delivery_lng: payload.delivery_lng ?? payload.longitude,
     delivery_fee: payload.delivery_fee,
     distance_km: payload.distance_km ?? null,
     rider_payout: payload.rider_payout ?? payload.delivery_fee,
@@ -1549,7 +1702,7 @@ async function incrementMenuItemOrderCounts(
       .in('id', itemIds);
 
     if (selectError) {
-      console.error('Failed to fetch menu_items order_count for increment:', selectError);
+      logSupabaseIssue('Failed to fetch menu_items order_count for increment', selectError);
       return;
     }
 
@@ -1573,7 +1726,7 @@ async function incrementMenuItemOrderCounts(
           .update({ order_count: nextCount })
           .eq('id', itemId);
         if (updateError) {
-          console.error('Failed to increment menu_items order_count:', updateError, {
+          logSupabaseIssue('Failed to increment menu_items order_count', updateError, {
             itemId,
             nextCount,
           });
@@ -1581,7 +1734,7 @@ async function incrementMenuItemOrderCounts(
       })
     );
   } catch (err) {
-    console.error('Unexpected error incrementing menu_items order_count:', err);
+    logSupabaseIssue('Unexpected error incrementing menu_items order_count', err);
   }
 }
 
@@ -1650,8 +1803,18 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     customer_phone: String(row.customer_phone || ''),
     delivery_address: String(row.delivery_address || ''),
     locality: String(row.locality || 'Bathinda'),
-    latitude: parseOptionalCoord(row.latitude ?? row.customer_lat),
-    longitude: parseOptionalCoord(row.longitude ?? row.customer_lng),
+    latitude: parseOptionalCoord(
+      row.delivery_lat ?? row.latitude ?? row.customer_lat ?? meta.delivery_lat
+    ),
+    longitude: parseOptionalCoord(
+      row.delivery_lng ?? row.longitude ?? row.customer_lng ?? meta.delivery_lng
+    ),
+    delivery_lat: parseOptionalCoord(
+      row.delivery_lat ?? row.latitude ?? row.customer_lat ?? meta.delivery_lat
+    ),
+    delivery_lng: parseOptionalCoord(
+      row.delivery_lng ?? row.longitude ?? row.customer_lng ?? meta.delivery_lng
+    ),
     maps_link: row.maps_link ? String(row.maps_link) : null,
     items_json: rawItemsJson as Order['items_json'],
     grocery_store_id: row.grocery_store_id ? String(row.grocery_store_id) : null,
@@ -1780,12 +1943,12 @@ export async function fetchOrdersByPhone(phone: string): Promise<Order[]> {
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.error('Supabase fetchOrdersByPhone error:', error);
+        logSupabaseIssue('Supabase fetchOrdersByPhone error', error);
       } else if (data) {
         return data.map((row) => mapOrderRow(row as Record<string, unknown>));
       }
     } catch (err) {
-      console.error('Supabase fetchOrdersByPhone unexpected error:', err);
+      logSupabaseIssue('Supabase fetchOrdersByPhone unexpected error', err);
     }
   }
   return readLocalOrders()
@@ -1960,12 +2123,12 @@ export async function fetchOrdersForRestaurant(
 
       const { data, error } = await query;
       if (error) {
-        console.error('Supabase fetchOrdersForRestaurant error:', error);
+        logSupabaseIssue('Supabase fetchOrdersForRestaurant error', error);
       } else if (data) {
         return data.map((row) => mapOrderRow(row as Record<string, unknown>));
       }
     } catch (err) {
-      console.error('Supabase fetchOrdersForRestaurant unexpected error:', err);
+      logSupabaseIssue('Supabase fetchOrdersForRestaurant unexpected error', err);
     }
   }
 
@@ -1991,12 +2154,12 @@ export async function fetchRiderOrders(riderId: string): Promise<Order[]> {
         .limit(80);
 
       if (error) {
-        console.error('Supabase fetchRiderOrders error:', error);
+        logSupabaseIssue('Supabase fetchRiderOrders error', error);
       } else if (data) {
         allOrders = data.map((row) => mapOrderRow(row as Record<string, unknown>));
       }
     } catch (err) {
-      console.error('Supabase fetchRiderOrders unexpected error:', err);
+      logSupabaseIssue('Supabase fetchRiderOrders unexpected error', err);
     }
   } else {
     allOrders = readLocalOrders()

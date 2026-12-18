@@ -18,11 +18,16 @@ export const BATHINDA_LOCALITIES = [
   'Model Town Phase 3',
   'Ajit Road',
   'Bibiwala Road',
-  'Goniana Road',
-  'Bhagu Road',
   'Power House Road',
+  'Goniana Road',
+  'Civil Lines',
+  'Bhagu Road',
+  'Parasram Nagar',
   'Thermal Colony',
   'Green City',
+  'Cantt Area',
+  'Barnala Bypass',
+  'Mall Road',
 ] as const;
 
 export const QUICK_INSTRUCTIONS = [

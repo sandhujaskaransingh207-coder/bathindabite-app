@@ -8,8 +8,46 @@ export interface PriceComparisonMetrics {
   hasExplicitOtherPrice: boolean;
 }
 
+export function isCustomisablePortionItem(
+  item: Pick<MenuItem, 'is_customisable' | 'half_price' | 'full_price'>
+): boolean {
+  return (
+    item.is_customisable === true &&
+    item.half_price != null &&
+    Number.isFinite(Number(item.half_price)) &&
+    Number(item.half_price) > 0 &&
+    item.full_price != null &&
+    Number.isFinite(Number(item.full_price)) &&
+    Number(item.full_price) > 0
+  );
+}
+
+export function buildPortionMenuItem(
+  item: MenuItem,
+  portion: 'Half' | 'Full'
+): MenuItem {
+  const chosenPrice =
+    portion === 'Half'
+      ? Number(item.half_price ?? getItemSellingPrice(item))
+      : Number(item.full_price ?? getItemSellingPrice(item));
+  const cleanBaseName = item.name.replace(/\s*\((Half|Full)\)\s*$/i, '').trim();
+  const baseId = item.base_item_id || item.id;
+
+  return {
+    ...item,
+    id: `${baseId}::${portion.toLowerCase()}`,
+    base_item_id: baseId,
+    selected_portion: portion,
+    name: `${cleanBaseName} (${portion})`,
+    price: chosenPrice,
+    app_price: chosenPrice,
+    discount_price: null,
+    is_customisable: false,
+  };
+}
+
 export function getCustomerAppPrice(
-  item: Pick<MenuItem, 'price' | 'app_price'>
+  item: Pick<MenuItem, 'price' | 'app_price' | 'half_price'>
 ): number {
   if (
     item.app_price != null &&
@@ -18,11 +56,20 @@ export function getCustomerAppPrice(
   ) {
     return Number(item.app_price);
   }
-  return Number(item.price) || 0;
+  const base = Number(item.price) || 0;
+  if (base > 0) return base;
+  if (
+    item.half_price != null &&
+    Number.isFinite(Number(item.half_price)) &&
+    Number(item.half_price) > 0
+  ) {
+    return Number(item.half_price);
+  }
+  return 0;
 }
 
 export function getItemSellingPrice(
-  item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price'>
+  item: Pick<MenuItem, 'price' | 'app_price' | 'discount_price' | 'half_price'>
 ): number {
   const appPrice = getCustomerAppPrice(item);
   const discountPrice =

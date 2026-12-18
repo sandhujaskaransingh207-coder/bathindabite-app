@@ -37,6 +37,7 @@ import {
   getCustomerAppPrice,
   getItemSellingPrice,
   getMenuItemPriceMetrics,
+  isCustomisablePortionItem,
   PriceComparisonLine,
 } from './PriceComparisonLine';
 import { HomePWAInstallBanner, PWAInstallButton, VegBadge } from './VegBadge';
@@ -205,7 +206,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   };
 
   const getCartQty = (itemId: string) =>
-    cart.find((c) => c.item.id === itemId)?.quantity || 0;
+    cart
+      .filter((c) => (c.item.base_item_id || c.item.id) === itemId)
+      .reduce((sum, c) => sum + c.quantity, 0);
 
   const restaurantLookup = useMemo(() => {
     const map = new Map<string, Restaurant>();
@@ -1064,33 +1067,42 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           <span className="text-[11px] font-semibold text-neutral-400">
                             {isClosed ? 'Closed' : 'Sold Out'}
                           </span>
-                        ) : qty === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => onAddItem?.(enrichedDish)}
-                            className="min-h-[34px] px-4 rounded-xl border border-[#E23744] bg-white text-[#E23744] text-xs font-extrabold active:scale-95 transition-transform shadow-xs"
-                          >
-                            + Add
-                          </button>
                         ) : (
-                          <div className="min-h-[34px] rounded-xl bg-[#E23744] text-white flex items-center gap-2 px-2 shadow-xs">
-                            <button
-                              type="button"
-                              onClick={() => onDecrementItem?.(dish.id)}
-                              className="w-6 h-7 flex items-center justify-center"
-                              aria-label="Decrease quantity"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="text-xs font-bold tabular-nums">{qty}</span>
-                            <button
-                              type="button"
-                              onClick={() => onAddItem?.(enrichedDish)}
-                              className="w-6 h-7 flex items-center justify-center"
-                              aria-label="Increase quantity"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
+                          <div className="flex flex-col items-center">
+                            {qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => onAddItem?.(enrichedDish)}
+                                className="min-h-[34px] px-4 rounded-xl border border-[#1BA672] bg-white text-[#1BA672] text-xs font-extrabold uppercase active:scale-95 transition-transform shadow-xs"
+                              >
+                                ADD
+                              </button>
+                            ) : (
+                              <div className="min-h-[34px] rounded-xl bg-[#1BA672] text-white flex items-center gap-2 px-2 shadow-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => onDecrementItem?.(dish.id)}
+                                  className="w-6 h-7 flex items-center justify-center"
+                                  aria-label="Decrease quantity"
+                                >
+                                  <Minus className="w-3.5 h-3.5" />
+                                </button>
+                                <span className="text-xs font-bold tabular-nums">{qty}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onAddItem?.(enrichedDish)}
+                                  className="w-6 h-7 flex items-center justify-center"
+                                  aria-label="Increase quantity"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                            {isCustomisablePortionItem(dish) && (
+                              <span className="mt-1 text-[10px] font-medium text-neutral-500 leading-none tracking-tight">
+                                Customisable
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>

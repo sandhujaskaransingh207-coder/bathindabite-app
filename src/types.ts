@@ -109,6 +109,11 @@ export interface MenuItem {
   in_stock: boolean;
   is_recommended?: boolean;
   order_count?: number;
+  half_price?: number | null;
+  full_price?: number | null;
+  is_customisable?: boolean;
+  base_item_id?: string;
+  selected_portion?: 'Half' | 'Full';
 }
 
 export interface CartItem {
@@ -137,6 +142,8 @@ export interface Order {
   locality: string;
   latitude: number | null;
   longitude: number | null;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
   maps_link: string | null;
   items_json: OrderItemSnapshot[];
   items?: OrderItemSnapshot[];

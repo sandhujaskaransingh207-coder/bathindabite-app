@@ -164,11 +164,15 @@ export const RiderApp: React.FC<RiderAppProps> = ({
 
   const getCustomerDropInfo = (order: Order) => {
     const fallback = LOCALITY_COORDS[order.locality] || BATHINDA_CENTER;
-    const custLat = order.latitude ?? fallback.lat;
-    const custLng = order.longitude ?? fallback.lng;
+    const exactLat = order.delivery_lat ?? order.latitude ?? null;
+    const exactLng = order.delivery_lng ?? order.longitude ?? null;
+    const custLat = exactLat ?? fallback.lat;
+    const custLng = exactLng ?? fallback.lng;
     const mapsDirectionsUrl =
-      order.maps_link ||
-      `https://www.google.com/maps/dir/?api=1&destination=${custLat},${custLng}`;
+      exactLat != null && exactLng != null
+        ? `https://www.google.com/maps/dir/?api=1&destination=${exactLat},${exactLng}`
+        : order.maps_link ||
+          `https://www.google.com/maps/dir/?api=1&destination=${custLat},${custLng}`;
     return { custLat, custLng, mapsDirectionsUrl };
   };
 
