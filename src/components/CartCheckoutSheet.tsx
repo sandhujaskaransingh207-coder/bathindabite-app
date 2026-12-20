@@ -44,6 +44,7 @@ import {
   fetchGroceryItems,
   generatePickupPin,
   getCachedAppSettings,
+  subscribeToGroceryItems,
   upsertCustomerProfile,
 } from '../lib/supabase';
 import {
@@ -343,16 +344,104 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     }
 
     let cancelled = false;
-    setLoadingGroceries(true);
-    void fetchGroceryItems(storeId).then((items) => {
-      if (!cancelled) {
+    const syncOutOfStockFromCart = (items: GroceryItem[]) => {
+      const outOfStockIds = new Set(
+        items.filter((item) => item.in_stock === false).map((item) => item.id)
+      );
+      if (outOfStockIds.size === 0) return;
+      setGroceryQuantities((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of outOfStockIds) {
+          if (id in next) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    const loadGroceries = (showLoader: boolean) => {
+      if (showLoader) setLoadingGroceries(true);
+      void fetchGroceryItems(storeId).then((items) => {
+        if (cancelled) return;
         setGroceryItems(items);
-        setLoadingGroceries(false);
+        syncOutOfStockFromCart(items);
+        if (showLoader) setLoadingGroceries(false);
+      });
+    };
+
+    loadGroceries(true);
+
+    const unsubscribe = subscribeToGroceryItems((change) => {
+      if (cancelled) return;
+      if (change.eventType === 'DELETE') {
+        if (!change.oldId) return;
+        const deletedId = change.oldId;
+        setGroceryItems((prev) => prev.filter((item) => item.id !== deletedId));
+        setGroceryQuantities((prev) => {
+          if (!(deletedId in prev)) return prev;
+          const next = { ...prev };
+          delete next[deletedId];
+          return next;
+        });
+        return;
+      }
+
+      const updatedItem = change.item;
+      if (!updatedItem) return;
+
+      if (
+        updatedItem.grocery_store_id &&
+        updatedItem.grocery_store_id !== storeId
+      ) {
+        return;
+      }
+
+      setGroceryItems((prev) => {
+        const exists = prev.some((item) => item.id === updatedItem.id);
+        if (!exists) {
+          if (change.eventType === 'INSERT') {
+            return [...prev, updatedItem].sort((a, b) =>
+              a.name.localeCompare(b.name)
+            );
+          }
+          return prev;
+        }
+        return prev.map((item) =>
+          item.id === updatedItem.id ? updatedItem : item
+        );
+      });
+
+      if (updatedItem.in_stock === false) {
+        setGroceryQuantities((prev) => {
+          if (!(updatedItem.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[updatedItem.id];
+          return next;
+        });
       }
     });
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadGroceries(false);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const pollInterval = window.setInterval(() => {
+      loadGroceries(false);
+    }, 15_000);
+
     return () => {
       cancelled = true;
+      unsubscribe();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(pollInterval);
     };
   }, [isOpen, restaurant?.paired_grocery_store_id]);
 
@@ -497,6 +586,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   );
 
   const selectedGroceryEntries = groceryItems
+    .filter((item) => item.in_stock !== false)
     .map((item) => ({
       item,
       qty: groceryQuantities[item.id] || 0,
@@ -544,6 +634,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   );
 
   const handleIncrementGrocery = (itemId: string) => {
+    const targetItem = groceryItems.find((item) => item.id === itemId);
+    if (!targetItem || targetItem.in_stock === false) return;
     setGroceryQuantities((prev) => {
       const currentTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
       if (currentTotal >= MAX_GROCERY_ITEMS) return prev;
@@ -919,6 +1011,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           is_veg: c.item.is_veg,
         };
       });
+      const hasFoodItems = normalizedCartItems.length > 0;
       const hasGroceryAddon = selectedGroceryEntries.length > 0;
       const groceryOrderItems = selectedGroceryEntries.map(({ item, qty }) => ({
         name: item.name,
@@ -926,8 +1019,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         price: item.price,
       }));
       const groceryStoreId = hasGroceryAddon
-        ? restaurant.paired_grocery_store_id || null
+        ? selectedGroceryEntries.find((entry) => entry.item.grocery_store_id)?.item
+            .grocery_store_id ||
+          restaurant.paired_grocery_store_id ||
+          null
         : null;
+      const foodStatus = hasFoodItems ? 'pending' : null;
+      const groceryStatus = hasGroceryAddon ? 'pending' : null;
 
       const finalDeliveryGst = round2(finalDeliveryFee * DELIVERY_GST_RATE);
       const finalRestaurantAndDeliveryGst = round2(finalDeliveryGst + itemGst);
@@ -984,6 +1082,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               grocery_total: groceryTotal,
               grocery_addon_fee: groceryAddonFee,
               grocery_picked_up: false,
+              food_status: foodStatus,
+              grocery_status: groceryStatus,
               grand_total: finalGrandTotal,
               payment_method: 'Online',
               payment_status: 'paid',
@@ -1054,6 +1154,8 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           grocery_total: groceryTotal,
           grocery_addon_fee: groceryAddonFee,
           grocery_picked_up: false,
+          food_status: foodStatus,
+          grocery_status: groceryStatus,
           grand_total: finalGrandTotal,
           payment_method: 'COD',
           payment_status: 'Pending',
@@ -1209,22 +1311,39 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 </div>
               ) : groceryItems.length === 0 ? (
                 <p className="text-xs text-neutral-500 pt-1">
-                  No daily essentials are currently in stock at the paired store.
+                  No daily essentials are currently available at the paired store.
                 </p>
               ) : (
                 <div className="space-y-2 pt-1 max-h-60 overflow-y-auto pr-0.5">
                   {groceryItems.map((gItem) => {
-                    const qty = groceryQuantities[gItem.id] || 0;
+                    const isOutOfStock = gItem.in_stock === false;
+                    const qty = isOutOfStock ? 0 : groceryQuantities[gItem.id] || 0;
                     const limitReached = totalGroceryQty >= MAX_GROCERY_ITEMS;
                     return (
                       <div
                         key={gItem.id}
-                        className="rounded-xl bg-[#F4F5F7]/75 border border-neutral-200/70 px-3 py-2 flex items-center justify-between gap-2.5"
+                        aria-disabled={isOutOfStock}
+                        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-opacity ${
+                          isOutOfStock
+                            ? 'bg-neutral-100/90 border-neutral-200 opacity-65 grayscale'
+                            : 'bg-[#F4F5F7]/75 border-neutral-200/70'
+                        }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-[#1C1C1C] truncate">
-                            {gItem.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <p
+                              className={`text-xs font-bold truncate ${
+                                isOutOfStock ? 'text-neutral-500' : 'text-[#1C1C1C]'
+                              }`}
+                            >
+                              {gItem.name}
+                            </p>
+                            {isOutOfStock && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-neutral-200 border border-neutral-300 text-[10px] font-extrabold text-neutral-700 whitespace-nowrap shrink-0">
+                                Out of Stock
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
                             ₹{gItem.price}
                             {gItem.unit ? ` · ${gItem.unit}` : ''}
@@ -1232,14 +1351,30 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                           </p>
                         </div>
 
-                        {qty === 0 ? (
+                        {qty === 0 || isOutOfStock ? (
                           <button
                             type="button"
-                            disabled={limitReached}
+                            disabled={isOutOfStock || limitReached}
                             onClick={() => handleIncrementGrocery(gItem.id)}
-                            className="min-h-[36px] px-3 rounded-lg border border-[#24963F] bg-white text-[#24963F] text-xs font-extrabold whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400"
+                            aria-label={
+                              isOutOfStock
+                                ? `${gItem.name} is out of stock`
+                                : `Add ${gItem.name}`
+                            }
+                            title={
+                              isOutOfStock
+                                ? 'Out of Stock'
+                                : limitReached
+                                  ? `Maximum ${MAX_GROCERY_ITEMS} grocery items reached`
+                                  : `Add ${gItem.name}`
+                            }
+                            className={`min-h-[36px] px-3 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-transform ${
+                              isOutOfStock
+                                ? 'border-neutral-300 bg-neutral-200/70 text-neutral-500 cursor-not-allowed'
+                                : 'border-[#24963F] bg-white text-[#24963F] active:scale-95 disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400 disabled:cursor-not-allowed'
+                            }`}
                           >
-                            Add +
+                            + Add
                           </button>
                         ) : (
                           <div className="flex items-center gap-1.5 shrink-0">

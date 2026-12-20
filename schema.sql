@@ -88,12 +88,17 @@ create table if not exists public.orders (
   delivery_gst numeric(10,2) not null default 0,
   platform_gst numeric(10,2) not null default 0,
   total_gst numeric(10,2) not null default 0,
+  food_gst_amount numeric(10,2) not null default 0,
+  delivery_gst_amount numeric(10,2) not null default 0,
+  total_gst_amount numeric(10,2) not null default 0,
   delivery_tip integer not null default 0,
   grocery_store_id text,
   grocery_items jsonb not null default '[]'::jsonb,
   grocery_total numeric(10,2) not null default 0,
   grocery_addon_fee numeric(10,2) not null default 0,
   grocery_picked_up boolean not null default false,
+  food_status text,
+  grocery_status text,
   grand_total numeric(10,2) not null,
   total_amount numeric(10,2),
   payout numeric(10,2),
@@ -153,6 +158,11 @@ alter table public.orders add column if not exists food_gst numeric(10,2);
 alter table public.orders add column if not exists delivery_gst numeric(10,2);
 alter table public.orders add column if not exists platform_gst numeric(10,2);
 alter table public.orders add column if not exists total_gst numeric(10,2);
+alter table public.orders add column if not exists food_gst_amount numeric(10,2) default 0;
+alter table public.orders add column if not exists delivery_gst_amount numeric(10,2) default 0;
+alter table public.orders add column if not exists total_gst_amount numeric(10,2) default 0;
+alter table public.orders add column if not exists food_status text;
+alter table public.orders add column if not exists grocery_status text;
 alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.restaurants add column if not exists is_online boolean not null default true;
 alter table public.restaurants add column if not exists open_time text;

@@ -1,5 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
+  DELIVERY_GST_RATE,
+  FOOD_GST_RATE,
   SAMPLE_GROCERY_ITEMS,
   SAMPLE_MENU_ITEMS,
   SAMPLE_RESTAURANTS,
@@ -766,6 +768,25 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
   return getFallbackRestaurants();
 }
 
+function mapGroceryItemRow(row: Record<string, unknown>): GroceryItem {
+  const storeRef = row.grocery_store_id ?? row.store_id ?? null;
+  const rawInStock = row.in_stock;
+  const inStock =
+    rawInStock === false || String(rawInStock).toLowerCase() === 'false'
+      ? false
+      : true;
+  return {
+    id: String(row.id),
+    grocery_store_id: storeRef ? String(storeRef) : null,
+    name: String(row.name || 'Daily Essential'),
+    category: row.category ? String(row.category) : 'Daily Essentials',
+    unit: row.unit ? String(row.unit) : '',
+    price: Number(row.price) || 0,
+    image_url: row.image_url ? String(row.image_url) : undefined,
+    in_stock: inStock,
+  };
+}
+
 export async function fetchGroceryItems(
   pairedGroceryStoreId?: string | null
 ): Promise<GroceryItem[]> {
@@ -776,23 +797,13 @@ export async function fetchGroceryItems(
     const { data, error } = await supabase
       .from('grocery_items')
       .select('*')
-      .eq('in_stock', true);
+      .order('name', { ascending: true });
 
     if (error || !data) return [];
 
-    const mapped: GroceryItem[] = data.map((row) => {
-      const storeRef = row.grocery_store_id ?? row.store_id ?? null;
-      return {
-        id: String(row.id),
-        grocery_store_id: storeRef ? String(storeRef) : null,
-        name: String(row.name || 'Daily Essential'),
-        category: row.category ? String(row.category) : 'Daily Essentials',
-        unit: row.unit ? String(row.unit) : '',
-        price: Number(row.price) || 0,
-        image_url: row.image_url ? String(row.image_url) : undefined,
-        in_stock: row.in_stock !== false,
-      };
-    });
+    const mapped: GroceryItem[] = data.map((row) =>
+      mapGroceryItemRow(row as Record<string, unknown>)
+    );
 
     const hasStoreScoping = mapped.some((item) => Boolean(item.grocery_store_id));
     if (!hasStoreScoping) {
@@ -1380,6 +1391,12 @@ type OrderLifecycleMeta = Partial<
     | 'delivery_gst'
     | 'platform_gst'
     | 'total_gst'
+    | 'food_gst_amount'
+    | 'delivery_gst_amount'
+    | 'total_gst_amount'
+    | 'grocery_store_id'
+    | 'food_status'
+    | 'grocery_status'
     | 'grand_total'
   >
 >;
@@ -1430,6 +1447,9 @@ const OPTIONAL_ORDER_COLUMNS = [
   'delivery_gst',
   'platform_gst',
   'total_gst',
+  'food_gst_amount',
+  'delivery_gst_amount',
+  'total_gst_amount',
   'customer_lat',
   'customer_lng',
   'delivery_lat',
@@ -1449,7 +1469,68 @@ const OPTIONAL_ORDER_COLUMNS = [
   'rider_assigned_at',
   'handed_over_at',
   'delivered_at',
+  'food_status',
+  'grocery_status',
 ];
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let cachedHappyGroceryStoreId: string | null = null;
+
+async function resolveCombinedOrderGroceryStoreId(
+  preferredStoreId?: string | null
+): Promise<string | null> {
+  const cleanPreferred =
+    typeof preferredStoreId === 'string' && preferredStoreId.trim()
+      ? preferredStoreId.trim()
+      : null;
+
+  if (cleanPreferred && UUID_REGEX.test(cleanPreferred)) {
+    return cleanPreferred;
+  }
+
+  if (cachedHappyGroceryStoreId) {
+    return cachedHappyGroceryStoreId;
+  }
+
+  if (supabase) {
+    try {
+      const { data: happyRows, error: happyErr } = await supabase
+        .from('grocery_stores')
+        .select('id, name')
+        .ilike('name', '%Happy Grocery%')
+        .limit(1);
+
+      if (!happyErr && happyRows && happyRows.length > 0 && happyRows[0]?.id) {
+        cachedHappyGroceryStoreId = String(happyRows[0].id);
+        return cachedHappyGroceryStoreId;
+      }
+    } catch {
+      // ignore if grocery_stores table does not exist or lookup fails
+    }
+
+    try {
+      const { data: itemRows, error: itemErr } = await supabase
+        .from('grocery_items')
+        .select('grocery_store_id')
+        .not('grocery_store_id', 'is', null)
+        .limit(1);
+
+      const candidate =
+        !itemErr && itemRows && itemRows.length > 0 && itemRows[0]?.grocery_store_id
+          ? String(itemRows[0].grocery_store_id).trim()
+          : '';
+      if (candidate && UUID_REGEX.test(candidate)) {
+        cachedHappyGroceryStoreId = candidate;
+        return cachedHappyGroceryStoreId;
+      }
+    } catch {
+      // ignore fallback lookup error
+    }
+  }
+
+  return cleanPreferred;
+}
 
 export async function createOrder(
   payload: Omit<Order, 'id' | 'created_at' | 'status'>
@@ -1468,6 +1549,27 @@ export async function createOrder(
       ? crypto.randomUUID()
       : `bb-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
+  const round2 = (value: number): number =>
+    Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
+  const foodItemTotal = Math.max(0, Number(payload.food_subtotal ?? payload.item_total ?? 0) || 0);
+  const deliveryAndStopFees =
+    Math.max(0, Number(payload.delivery_fee ?? 0) || 0) +
+    Math.max(0, Number(payload.grocery_addon_fee ?? 0) || 0);
+  const foodGstAmount = round2(foodItemTotal * FOOD_GST_RATE);
+  const deliveryGstAmount = round2(deliveryAndStopFees * DELIVERY_GST_RATE);
+  const totalGstAmount = round2(foodGstAmount + deliveryGstAmount);
+
+  const hasFoodItems = normalizedItems.length > 0;
+  const groceryItemsList = Array.isArray(payload.grocery_items)
+    ? payload.grocery_items
+    : [];
+  const hasGroceryItems = groceryItemsList.length > 0;
+  const resolvedGroceryStoreId = hasGroceryItems
+    ? await resolveCombinedOrderGroceryStoreId(payload.grocery_store_id)
+    : null;
+  const foodStatus = payload.food_status ?? (hasFoodItems ? 'pending' : null);
+  const groceryStatus = payload.grocery_status ?? (hasGroceryItems ? 'pending' : null);
+
   const fallbackOrder: Order = {
     ...payload,
     id: localId,
@@ -1477,12 +1579,17 @@ export async function createOrder(
     items: normalizedItems,
     distance_km: payload.distance_km ?? null,
     rider_payout: payload.rider_payout ?? payload.delivery_fee,
+    food_gst_amount: foodGstAmount,
+    delivery_gst_amount: deliveryGstAmount,
+    total_gst_amount: totalGstAmount,
     delivery_tip: payload.delivery_tip ?? 0,
-    grocery_store_id: payload.grocery_store_id ?? null,
-    grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
+    grocery_store_id: resolvedGroceryStoreId,
+    grocery_items: groceryItemsList,
     grocery_total: payload.grocery_total ?? 0,
     grocery_addon_fee: payload.grocery_addon_fee ?? 0,
     grocery_picked_up: payload.grocery_picked_up ?? false,
+    food_status: foodStatus,
+    grocery_status: groceryStatus,
     total_amount: payload.grand_total,
     payout: payload.item_total,
     razorpay_payment_id: payload.razorpay_payment_id ?? null,
@@ -1526,12 +1633,17 @@ export async function createOrder(
       delivery_gst: payload.delivery_gst ?? 0,
       platform_gst: payload.platform_gst ?? 0,
       total_gst: payload.total_gst ?? 0,
+      food_gst_amount: foodGstAmount,
+      delivery_gst_amount: deliveryGstAmount,
+      total_gst_amount: totalGstAmount,
       delivery_tip: payload.delivery_tip ?? 0,
-      grocery_store_id: payload.grocery_store_id ?? null,
-      grocery_items: Array.isArray(payload.grocery_items) ? payload.grocery_items : [],
+      grocery_store_id: resolvedGroceryStoreId,
+      grocery_items: groceryItemsList,
       grocery_total: payload.grocery_total ?? 0,
       grocery_addon_fee: payload.grocery_addon_fee ?? 0,
       grocery_picked_up: payload.grocery_picked_up ?? false,
+      food_status: foodStatus,
+      grocery_status: groceryStatus,
       grand_total: payload.grand_total,
       total_amount: payload.grand_total,
       payout: payload.food_subtotal ?? payload.item_total,
@@ -1574,6 +1686,9 @@ export async function createOrder(
           'delivery_gst',
           'platform_gst',
           'total_gst',
+          'food_gst_amount',
+          'delivery_gst_amount',
+          'total_gst_amount',
           'grocery_total',
           'grocery_addon_fee',
           'grand_total',
@@ -1637,6 +1752,12 @@ export async function createOrder(
       delivery_gst: payload.delivery_gst,
       platform_gst: payload.platform_gst,
       total_gst: payload.total_gst,
+      food_gst_amount: foodGstAmount,
+      delivery_gst_amount: deliveryGstAmount,
+      total_gst_amount: totalGstAmount,
+      grocery_store_id: resolvedGroceryStoreId,
+      food_status: foodStatus,
+      grocery_status: groceryStatus,
       grand_total: payload.grand_total,
     });
 
@@ -1659,6 +1780,12 @@ export async function createOrder(
     delivery_gst: payload.delivery_gst,
     platform_gst: payload.platform_gst,
     total_gst: payload.total_gst,
+    food_gst_amount: foodGstAmount,
+    delivery_gst_amount: deliveryGstAmount,
+    total_gst_amount: totalGstAmount,
+    grocery_store_id: resolvedGroceryStoreId,
+    food_status: foodStatus,
+    grocery_status: groceryStatus,
     grand_total: payload.grand_total,
   });
   await incrementMenuItemOrderCounts(normalizedItems);
@@ -1817,13 +1944,23 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     ),
     maps_link: row.maps_link ? String(row.maps_link) : null,
     items_json: rawItemsJson as Order['items_json'],
-    grocery_store_id: row.grocery_store_id ? String(row.grocery_store_id) : null,
+    grocery_store_id: row.grocery_store_id
+      ? String(row.grocery_store_id)
+      : meta.grocery_store_id ?? null,
     grocery_items: Array.isArray(row.grocery_items)
       ? (row.grocery_items as Order['grocery_items'])
       : [],
     grocery_total: Number(row.grocery_total ?? 0),
     grocery_addon_fee: Number(row.grocery_addon_fee ?? 0),
     grocery_picked_up: Boolean(row.grocery_picked_up),
+    food_status:
+      row.food_status != null
+        ? String(row.food_status)
+        : meta.food_status ?? null,
+    grocery_status:
+      row.grocery_status != null
+        ? String(row.grocery_status)
+        : meta.grocery_status ?? null,
     delivery_fee:
       row.delivery_fee != null && Number.isFinite(Number(row.delivery_fee))
         ? Number(row.delivery_fee)
@@ -1859,6 +1996,18 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
       row.total_gst != null && Number.isFinite(Number(row.total_gst))
         ? Number(row.total_gst)
         : meta.total_gst,
+    food_gst_amount:
+      row.food_gst_amount != null && Number.isFinite(Number(row.food_gst_amount))
+        ? Number(row.food_gst_amount)
+        : meta.food_gst_amount,
+    delivery_gst_amount:
+      row.delivery_gst_amount != null && Number.isFinite(Number(row.delivery_gst_amount))
+        ? Number(row.delivery_gst_amount)
+        : meta.delivery_gst_amount,
+    total_gst_amount:
+      row.total_gst_amount != null && Number.isFinite(Number(row.total_gst_amount))
+        ? Number(row.total_gst_amount)
+        : meta.total_gst_amount,
     grand_total: Number(meta.grand_total ?? row.grand_total ?? row.total_amount ?? 0),
     pickup_pin: row.pickup_pin ? String(row.pickup_pin) : meta.pickup_pin ?? null,
     rider_id: row.rider_id ? String(row.rider_id) : meta.rider_id ?? null,
@@ -2034,6 +2183,53 @@ export function subscribeToRestaurants(
         if (payload.new && typeof payload.new === 'object') {
           const mapped = mapRestaurantRow(payload.new as Record<string, unknown>);
           onRestaurantsChanged({ eventType, restaurant: mapped });
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void supabase?.removeChannel(channel);
+  };
+}
+
+export interface GroceryItemRealtimePayload {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  item?: GroceryItem;
+  oldId?: string;
+}
+
+export function subscribeToGroceryItems(
+  onGroceryItemsChanged: (change: GroceryItemRealtimePayload) => void
+): () => void {
+  if (!supabase) {
+    return () => {};
+  }
+
+  realtimeChannelCounter += 1;
+  const channelName = `grocery-items-live-${realtimeChannelCounter}`;
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'grocery_items',
+      },
+      (payload) => {
+        const eventType = payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+        if (eventType === 'DELETE') {
+          const oldId =
+            payload.old && typeof payload.old === 'object' && 'id' in payload.old
+              ? String((payload.old as Record<string, unknown>).id || '')
+              : '';
+          onGroceryItemsChanged({ eventType: 'DELETE', oldId });
+          return;
+        }
+        if (payload.new && typeof payload.new === 'object') {
+          const mapped = mapGroceryItemRow(payload.new as Record<string, unknown>);
+          onGroceryItemsChanged({ eventType, item: mapped });
         }
       }
     )

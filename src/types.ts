@@ -157,12 +157,17 @@ export interface Order {
   delivery_gst?: number;
   platform_gst?: number;
   total_gst?: number;
+  food_gst_amount?: number;
+  delivery_gst_amount?: number;
+  total_gst_amount?: number;
   delivery_tip?: number;
   grocery_store_id?: string | null;
   grocery_items?: OrderGroceryItem[];
   grocery_total?: number;
   grocery_addon_fee?: number;
   grocery_picked_up?: boolean;
+  food_status?: string | null;
+  grocery_status?: string | null;
   grand_total: number;
   total_amount?: number;
   payout?: number;
