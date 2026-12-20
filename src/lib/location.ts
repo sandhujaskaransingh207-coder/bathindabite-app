@@ -24,6 +24,8 @@ export const LOCALITY_COORDS: Record<string, { lat: number; lng: number }> = {
   'Cantt Area': { lat: 30.1985, lng: 74.9965 },
   'Barnala Bypass': { lat: 30.2180, lng: 74.9825 },
   'Mall Road': { lat: 30.2112, lng: 74.9455 },
+  '100 Feet Road': { lat: 30.2079, lng: 74.9628 },
+  'GT Road / Tinkoni': { lat: 30.2116, lng: 74.9436 },
 };
 
 export function loadSavedLocation(): LocationData | null {

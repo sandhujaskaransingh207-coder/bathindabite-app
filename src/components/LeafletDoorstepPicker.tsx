@@ -13,8 +13,69 @@ import {
 import {
   BATHINDA_CENTER,
   getCurrentGPSPosition,
+  LOCALITY_COORDS,
   reverseGeocodeBathinda,
 } from '../lib/location';
+
+interface QuickLocalityChip {
+  label: string;
+  locality: string;
+  lat: number;
+  lng: number;
+}
+
+const QUICK_LOCALITY_CHIPS: QuickLocalityChip[] = [
+  {
+    label: '100 Feet Rd',
+    locality: '100 Feet Road',
+    ...LOCALITY_COORDS['100 Feet Road'],
+  },
+  {
+    label: 'Model Town Phase 1',
+    locality: 'Model Town Phase 1',
+    ...LOCALITY_COORDS['Model Town Phase 1'],
+  },
+  {
+    label: 'Model Town Phase 2',
+    locality: 'Model Town Phase 2',
+    ...LOCALITY_COORDS['Model Town Phase 2'],
+  },
+  {
+    label: 'Model Town Phase 3',
+    locality: 'Model Town Phase 3',
+    ...LOCALITY_COORDS['Model Town Phase 3'],
+  },
+  {
+    label: 'Power House Rd',
+    locality: 'Power House Road',
+    ...LOCALITY_COORDS['Power House Road'],
+  },
+  {
+    label: 'Bibi Wala Rd',
+    locality: 'Bibiwala Road',
+    ...LOCALITY_COORDS['Bibiwala Road'],
+  },
+  {
+    label: 'Goniana Rd',
+    locality: 'Goniana Road',
+    ...LOCALITY_COORDS['Goniana Road'],
+  },
+  {
+    label: 'Civil Lines',
+    locality: 'Civil Lines',
+    ...LOCALITY_COORDS['Civil Lines'],
+  },
+  {
+    label: 'Ajit Road',
+    locality: 'Ajit Road',
+    ...LOCALITY_COORDS['Ajit Road'],
+  },
+  {
+    label: 'GT Road / Tinkoni',
+    locality: 'GT Road / Tinkoni',
+    ...LOCALITY_COORDS['GT Road / Tinkoni'],
+  },
+];
 
 export interface DoorstepPinResult {
   lat: number;
@@ -87,6 +148,50 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   const [locatingGPS, setLocatingGPS] = useState(false);
   const [geocoding, setGeocoding] = useState(false);
   const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [selectedChipLabel, setSelectedChipLabel] = useState<string | null>(null);
+
+  const handleQuickLocalitySelect = (chip: QuickLocalityChip) => {
+    const nextLat = Number(chip.lat.toFixed(6));
+    const nextLng = Number(chip.lng.toFixed(6));
+    sourceModeRef.current = 'manual';
+    setSelectedChipLabel(chip.label);
+
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    geocodeSeqRef.current += 1;
+    setGeocoding(false);
+
+    skipNextMoveEndReverseRef.current = true;
+    setCoords({ lat: nextLat, lng: nextLng });
+    onCoordsChangeRef.current?.(nextLat, nextLng);
+
+    const map = mapInstanceRef.current;
+    if (map) {
+      map.flyTo([nextLat, nextLng], 17, {
+        animate: true,
+        duration: 0.7,
+      });
+    }
+
+    onPinResolvedRef.current({
+      lat: nextLat,
+      lng: nextLng,
+      label: `${chip.locality}, Bathinda`,
+      streetAddress: `${chip.locality}, Bathinda, Punjab 151001`,
+      locality: chip.locality,
+      mapsLink: `https://www.google.com/maps?q=${nextLat},${nextLng}`,
+      source: 'manual',
+    });
+
+    if (skipResetTimerRef.current) {
+      window.clearTimeout(skipResetTimerRef.current);
+    }
+    skipResetTimerRef.current = window.setTimeout(() => {
+      skipNextMoveEndReverseRef.current = false;
+    }, 850);
+  };
 
   const resolveCoordinates = async (
     lat: number,
@@ -113,6 +218,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
   const centerOnLiveGPS = async () => {
     setLocatingGPS(true);
     setGpsNotice(null);
+    setSelectedChipLabel(null);
     try {
       const live = await getCurrentGPSPosition();
       sourceModeRef.current = 'gps';
@@ -127,7 +233,7 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       await resolveCoordinates(live.lat, live.lng, 'gps');
     } catch {
       setGpsNotice(
-        'GPS is off—select your Bathinda locality below or drag the pin to your gate.'
+        'GPS is off—tap your Bathinda area below or drag the pin to your gate.'
       );
     } finally {
       setLocatingGPS(false);
@@ -438,13 +544,39 @@ export const LeafletDoorstepPicker: React.FC<LeafletDoorstepPickerProps> = ({
       </div>
 
       {gpsNotice && (
-        <p
-          className={`text-[11px] font-medium text-neutral-600 bg-neutral-100 border border-neutral-200/80 rounded-xl px-3 py-1.5 ${
+        <div
+          className={`bg-neutral-100 border border-neutral-200/80 rounded-xl px-3 py-2.5 space-y-2 ${
             fullHeight ? 'mx-3' : ''
           }`}
         >
-          {gpsNotice}
-        </p>
+          <p className="text-[11px] font-medium text-neutral-600 leading-snug">
+            {gpsNotice}
+          </p>
+          <div
+            role="group"
+            aria-label="Quick Bathinda locality shortcuts"
+            className="flex flex-wrap gap-1.5"
+          >
+            {QUICK_LOCALITY_CHIPS.map((chip) => {
+              const isSelected = selectedChipLabel === chip.label;
+              return (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => handleQuickLocalitySelect(chip)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                    isSelected
+                      ? 'bg-[#E23744] border-[#E23744] text-white shadow-xs'
+                      : 'bg-white border-neutral-200 text-neutral-700 hover:border-[#E23744]/50 hover:text-[#E23744]'
+                  }`}
+                >
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span className="whitespace-nowrap">{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );
