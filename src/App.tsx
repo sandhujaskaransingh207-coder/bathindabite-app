@@ -13,6 +13,7 @@ import { ProfileScreen } from './components/ProfileScreen';
 import { ReplaceCartSheet } from './components/ReplaceCartSheet';
 import { RestaurantMenu } from './components/RestaurantMenu';
 import { SearchScreen } from './components/SearchScreen';
+import { SplashScreen } from './components/SplashScreen';
 import { OfflineIndicator } from './components/VegBadge';
 import {
   loadSavedLocation,
@@ -697,6 +698,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full bg-[#E8EAEE]">
+      {portalMode === 'customer' && <SplashScreen />}
       {/* Strictly Mobile-App-Styled Centered Container */}
       <div className="max-w-md mx-auto w-full min-h-screen bg-[#F4F5F7] shadow-2xl relative overflow-x-clip">
         <OfflineIndicator />

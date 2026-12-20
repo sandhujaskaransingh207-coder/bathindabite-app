@@ -86,3 +86,61 @@
     opacity: 0;
   }
 }
+
+@keyframes splashBadgePop {
+  0% {
+    transform: scale(0.75);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  82% {
+    transform: scale(0.98);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes splashPulseRing {
+  0% {
+    transform: scale(0.88);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes splashTextReveal {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-splash-badge {
+  animation: splashBadgePop 500ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.animate-splash-ring {
+  animation: splashPulseRing 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-text {
+  animation: splashTextReveal 420ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
+.animate-splash-tagline {
+  animation: splashTextReveal 420ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+}
+
