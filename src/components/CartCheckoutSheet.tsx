@@ -2,11 +2,10 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
-  Banknote,
   Check,
+  CheckCircle2,
   ChevronRight,
   ChevronUp,
-  CreditCard,
   Heart,
   Lock,
   MapPin,
@@ -37,7 +36,6 @@ import {
   saveLocation,
 } from '../lib/location';
 import { triggerHaptic } from '../lib/haptics';
-import { launchRazorpayCheckout } from '../lib/razorpay';
 import {
   createOrder,
   fetchAppSettings,
@@ -54,7 +52,6 @@ import {
   GroceryItem,
   LocationData,
   Order,
-  PaymentMethod,
   PendingBufferOrder,
   Restaurant,
 } from '../types';
@@ -212,8 +209,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [isOtherTipMode, setIsOtherTipMode] = useState<boolean>(false);
   const [customTipInput, setCustomTipInput] = useState<string>('');
   const [showGstBreakdown, setShowGstBreakdown] = useState<boolean>(false);
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'ONLINE' | 'COD'>('ONLINE');
-  const [placingMethod, setPlacingMethod] = useState<PaymentMethod | null>(null);
+  const [isPlacingOrder, setIsPlacingOrder] = useState<boolean>(false);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
@@ -906,7 +902,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     onLocationUpdated(updatedLoc);
   };
 
-  const submitOrder = async (method: PaymentMethod) => {
+  const submitOrder = async () => {
     triggerHaptic(20);
     setErrorInfo(null);
     const cleanName = customerName.trim();
@@ -929,7 +925,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       return;
     }
 
-    setPlacingMethod(method);
+    setIsPlacingOrder(true);
 
     let finalLat = Number(pinLat.toFixed(6));
     let finalLng = Number(pinLng.toFixed(6));
@@ -1042,138 +1038,62 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           groceryAddonFee
       );
 
-      if (method === 'ONLINE' || method === 'Online') {
-        const payResult = await launchRazorpayCheckout<Order>({
-          totalAmount: finalGrandTotal,
-          customerName: cleanName,
-          customerPhone: session.phone,
-          restaurantName: restaurant.name,
-          onPaymentSuccess: async (response) => {
-            return createOrder({
-              order_id: generatedOrderId,
-              restaurant_id: restaurant.id,
-              restaurant_name: restaurant.name,
-              restaurant_address: restaurantAddress,
-              restaurant_lat: restLat,
-              restaurant_lng: restLng,
-              customer_name: cleanName,
-              customer_phone: session.phone,
-              delivery_address: finalFormattedAddress,
-              locality: finalLocality,
-              latitude: finalLat,
-              longitude: finalLng,
-              delivery_lat: finalLat,
-              delivery_lng: finalLng,
-              maps_link: mapsLink,
-              items_json: normalizedCartItems,
-              item_total: itemTotal,
-              food_subtotal: itemTotal,
-              delivery_fee: finalDeliveryFee,
-              distance_km: finalDistanceKm,
-              rider_payout: finalDeliveryFee,
-              platform_fee: basePlatformFee,
-              food_gst: itemGst,
-              delivery_gst: finalDeliveryGst,
-              platform_gst: platformGst,
-              total_gst: finalTotalGst,
-              delivery_tip: deliveryTip,
-              grocery_store_id: groceryStoreId,
-              grocery_items: groceryOrderItems,
-              grocery_total: groceryTotal,
-              grocery_addon_fee: groceryAddonFee,
-              grocery_picked_up: false,
-              food_status: foodStatus,
-              grocery_status: groceryStatus,
-              grand_total: finalGrandTotal,
-              payment_method: 'Online',
-              payment_status: 'paid',
-              razorpay_payment_id: response.razorpay_payment_id,
-              pickup_pin: pickupPin,
-              instructions: instructionsCombined,
-            });
-          },
-        });
-
-        setPlacingMethod(null);
-
-        if (payResult.status === 'cancelled') {
-          setErrorInfo({
-            message: 'Online payment was cancelled. You can retry or place a COD order.',
-          });
-          return;
-        }
-
-        if (payResult.status === 'error') {
-          setErrorInfo({
-            message: payResult.message,
-            details: payResult.details,
-          });
-          return;
-        }
-
-        setGroceryQuantities({});
-        onOnlineOrderConfirmed(payResult.result, updatedSession);
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      const pendingOrder: PendingBufferOrder = {
+      const createdOrder = await createOrder({
         order_id: generatedOrderId,
-        created_at: nowIso,
-        expires_at: Date.now() + 30_000,
-        payload: {
-          order_id: generatedOrderId,
-          restaurant_id: restaurant.id,
-          restaurant_name: restaurant.name,
-          restaurant_address: restaurantAddress,
-          restaurant_lat: restLat,
-          restaurant_lng: restLng,
-          customer_name: cleanName,
-          customer_phone: session.phone,
-          delivery_address: finalFormattedAddress,
-          locality: finalLocality,
-          latitude: finalLat,
-          longitude: finalLng,
-          delivery_lat: finalLat,
-          delivery_lng: finalLng,
-          maps_link: mapsLink,
-          items_json: normalizedCartItems,
-          item_total: itemTotal,
-          food_subtotal: itemTotal,
-          delivery_fee: finalDeliveryFee,
-          distance_km: finalDistanceKm,
-          rider_payout: finalDeliveryFee,
-          platform_fee: basePlatformFee,
-          food_gst: itemGst,
-          delivery_gst: finalDeliveryGst,
-          platform_gst: platformGst,
-          total_gst: finalTotalGst,
-          delivery_tip: deliveryTip,
-          grocery_store_id: groceryStoreId,
-          grocery_items: groceryOrderItems,
-          grocery_total: groceryTotal,
-          grocery_addon_fee: groceryAddonFee,
-          grocery_picked_up: false,
-          food_status: foodStatus,
-          grocery_status: groceryStatus,
-          grand_total: finalGrandTotal,
-          payment_method: 'COD',
-          payment_status: 'Pending',
-          pickup_pin: pickupPin,
-          instructions: instructionsCombined,
-        },
-      };
+        restaurant_id: restaurant.id,
+        restaurant_name: restaurant.name,
+        restaurant_address: restaurantAddress,
+        restaurant_lat: restLat,
+        restaurant_lng: restLng,
+        customer_name: cleanName,
+        customer_phone: session.phone,
+        delivery_address: finalFormattedAddress,
+        locality: finalLocality,
+        latitude: finalLat,
+        longitude: finalLng,
+        delivery_lat: finalLat,
+        delivery_lng: finalLng,
+        maps_link: mapsLink,
+        items_json: normalizedCartItems,
+        item_total: itemTotal,
+        food_subtotal: itemTotal,
+        delivery_fee: finalDeliveryFee,
+        distance_km: finalDistanceKm,
+        rider_payout: finalDeliveryFee,
+        platform_fee: basePlatformFee,
+        food_gst: itemGst,
+        delivery_gst: finalDeliveryGst,
+        platform_gst: platformGst,
+        total_gst: finalTotalGst,
+        delivery_tip: deliveryTip,
+        grocery_store_id: groceryStoreId,
+        grocery_items: groceryOrderItems,
+        grocery_total: groceryTotal,
+        grocery_addon_fee: groceryAddonFee,
+        grocery_picked_up: false,
+        food_status: foodStatus,
+        grocery_status: groceryStatus,
+        grand_total: finalGrandTotal,
+        payment_method: 'cod',
+        doorstep_payment_method: 'cod',
+        is_doorstep_paid: false,
+        payment_status: 'Pending',
+        pickup_pin: pickupPin,
+        status: 'pending',
+        instructions: instructionsCombined,
+      });
 
-      setPlacingMethod(null);
+      setIsPlacingOrder(false);
       setGroceryQuantities({});
-      onStagePendingOrder(pendingOrder, updatedSession);
+      onOnlineOrderConfirmed(createdOrder, updatedSession);
     } catch (err) {
-      setPlacingMethod(null);
+      setIsPlacingOrder(false);
+      const errObj = err as { message?: string; details?: string | null };
       setErrorInfo({
         message:
-          err instanceof Error
-            ? err.message
-            : 'Unable to prepare order right now. Please try again.',
+          errObj?.message ||
+          'Unable to place your order right now. Please try again.',
+        details: errObj?.details || undefined,
       });
     }
   };
@@ -1619,14 +1539,14 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                 )}
               </div>
 
-              {/* Tappable GST & Other Charges Row */}
+              {/* Tappable Platform & Handling Charges Row */}
               <div className="flex items-center justify-between text-neutral-600">
                 <button
                   type="button"
                   onClick={() => setShowGstBreakdown(true)}
                   className="text-left text-neutral-600 border-b border-dotted border-neutral-400 hover:text-[#1C1C1C] hover:border-[#1C1C1C] transition-colors pb-0.5"
                 >
-                  GST &amp; Other Charges
+                  Platform &amp; Handling Charges
                 </button>
                 {loadingSettings && !settings ? (
                   <span className="h-4 w-14 rounded bg-neutral-200 animate-pulse shrink-0" />
@@ -1663,18 +1583,18 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
               <div
                 role="dialog"
                 aria-modal="true"
-                aria-label="GST & Other Charges breakdown"
+                aria-label="Platform & Handling Charges breakdown"
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-[390px] rounded-2xl bg-white p-5 shadow-2xl border border-neutral-100 space-y-4"
               >
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-neutral-100">
                   <h4 className="font-display text-base font-extrabold text-[#1C1C1C]">
-                    GST &amp; Other Charges
+                    Platform &amp; Handling Charges
                   </h4>
                   <button
                     type="button"
                     onClick={() => setShowGstBreakdown(false)}
-                    aria-label="Close GST & Other Charges breakdown"
+                    aria-label="Close Platform & Handling Charges breakdown"
                     className="w-7 h-7 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200 hover:text-[#1C1C1C] flex items-center justify-center transition-colors"
                   >
                     <ChevronUp className="w-4 h-4" />
@@ -1692,23 +1612,21 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-neutral-500 leading-relaxed mt-1">
-                      Inclusive of GST. This fee helps us operate and maintain BathindaBite
-                      platform
+                      This fee helps us operate and maintain the BathindaBite platform
                     </p>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-sm font-semibold text-[#1C1C1C]">
-                        Restaurant GST
+                        Packaging &amp; Handling Fee
                       </span>
                       <span className="text-sm font-bold text-[#1C1C1C] tabular-nums shrink-0">
                         ₹{restaurantAndDeliveryGst.toFixed(2)}
                       </span>
                     </div>
                     <p className="text-xs text-neutral-500 leading-relaxed mt-1">
-                      BathindaBite plays no role in govt. or restaurant related taxes &amp;
-                      charges
+                      Covers restaurant packaging and order handling charges
                     </p>
                   </div>
                 </div>
@@ -1886,128 +1804,42 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             </div>
           )}
 
-          {/* Payment Method Selector */}
-          <div className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
-            <h3 className="font-display text-sm font-extrabold text-[#1C1C1C]">
-              Payment Method
-            </h3>
-
-            <button
-              type="button"
-              onClick={() => setSelectedPaymentMethod('ONLINE')}
-              className={`w-full min-h-[56px] rounded-xl p-3 border flex items-center justify-between gap-3 transition-colors text-left ${
-                selectedPaymentMethod === 'ONLINE'
-                  ? 'border-[#E23744] bg-[#E23744]/5'
-                  : 'border-neutral-200 bg-white hover:border-neutral-300'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    selectedPaymentMethod === 'ONLINE'
-                      ? 'bg-[#E23744] text-white'
-                      : 'bg-neutral-100 text-neutral-600'
-                  }`}
-                >
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] truncate">
-                    Pay Online (UPI / GPay / PhonePe / Paytm)
-                  </p>
-                  <p className="text-[11px] text-neutral-500 truncate">
-                    Instant Razorpay checkout · Zero extra convenience fee
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedPaymentMethod === 'ONLINE'
-                    ? 'border-[#E23744] bg-[#E23744] text-white'
-                    : 'border-neutral-300'
-                }`}
-              >
-                {selectedPaymentMethod === 'ONLINE' && <Check className="w-3 h-3 stroke-[3]" />}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedPaymentMethod('COD')}
-              className={`w-full min-h-[56px] rounded-xl p-3 border flex items-center justify-between gap-3 transition-colors text-left ${
-                selectedPaymentMethod === 'COD'
-                  ? 'border-[#24963F] bg-[#24963F]/5'
-                  : 'border-neutral-200 bg-white hover:border-neutral-300'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    selectedPaymentMethod === 'COD'
-                      ? 'bg-[#24963F] text-white'
-                      : 'bg-neutral-100 text-neutral-600'
-                  }`}
-                >
-                  <Banknote className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] truncate">
-                    Cash on Delivery (COD)
-                  </p>
-                  <p className="text-[11px] text-neutral-500 truncate">
-                    Pay cash or UPI to rider at your doorstep
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedPaymentMethod === 'COD'
-                    ? 'border-[#24963F] bg-[#24963F] text-white'
-                    : 'border-neutral-300'
-                }`}
-              >
-                {selectedPaymentMethod === 'COD' && <Check className="w-3 h-3 stroke-[3]" />}
-              </span>
-            </button>
-          </div>
         </div>
 
-        {/* Sticky Solid White Bottom Checkout Bar */}
-        <div className="sticky bottom-0 z-10 bg-white border-t border-gray-200 px-4 py-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-neutral-500 leading-tight">
-              To Pay · {selectedPaymentMethod === 'ONLINE' ? 'Online' : 'COD'}
+        {/* Sticky Solid White Bottom Checkout Bar with Doorstep Payment Trust Layout */}
+        <div className="sticky bottom-0 z-10 bg-white border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] shrink-0">
+          {/* Full-width Soft Mint-Green Trust Banner */}
+          <div className="w-full bg-emerald-50 text-emerald-800 border-b border-emerald-100 px-3.5 py-2 flex items-center justify-center gap-1.5 text-center">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <p className="text-[11px] font-semibold leading-tight">
+              Pay After Delivery • Scan GPay / PhonePe / Paytm QR or Cash when rider arrives
             </p>
-            {loadingSettings && !settings ? (
-              <div className="h-6 w-20 rounded bg-neutral-200 animate-pulse mt-0.5" />
-            ) : (
-              <p className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums leading-tight">
-                ₹{toPay.toFixed(2)}
-              </p>
-            )}
           </div>
 
-          <button
-            type="button"
-            disabled={placingMethod !== null}
-            onClick={() => void submitOrder(selectedPaymentMethod)}
-            className={`min-h-[48px] px-5 rounded-2xl text-white font-display text-sm font-extrabold shadow-md flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60 shrink-0 whitespace-nowrap ${
-              selectedPaymentMethod === 'COD'
-                ? 'bg-[#1BA672] shadow-[#1BA672]/25'
-                : 'bg-[#E23744] shadow-[#E23744]/25'
-            }`}
-          >
-            <span>
-              {placingMethod === 'ONLINE'
-                ? 'Processing...'
-                : placingMethod === 'COD'
-                  ? 'Placing Order...'
-                  : selectedPaymentMethod === 'COD'
-                    ? 'Place Order'
-                    : 'Proceed to Pay'}
-            </span>
-            <ChevronRight className="w-4 h-4 stroke-[2.75]" />
-          </button>
+          <div className="px-4 py-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-neutral-500 leading-tight">
+                Pay on Doorstep • UPI QR / Cash
+              </p>
+              {loadingSettings && !settings ? (
+                <div className="h-6 w-20 rounded bg-neutral-200 animate-pulse mt-0.5" />
+              ) : (
+                <p className="font-display text-lg font-extrabold text-[#1C1C1C] tabular-nums leading-tight">
+                  ₹{toPay.toFixed(2)}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={isPlacingOrder}
+              onClick={() => void submitOrder()}
+              className="min-h-[48px] px-5 rounded-2xl bg-[#E23744] hover:bg-[#d12d3a] text-white font-display text-sm font-extrabold shadow-md shadow-[#E23744]/25 flex items-center justify-center gap-1 active:scale-[0.98] transition-transform disabled:opacity-60 shrink-0 whitespace-nowrap"
+            >
+              <span>{isPlacingOrder ? 'Placing Order...' : 'Place Order'}</span>
+              <ChevronRight className="w-4 h-4 stroke-[2.75]" />
+            </button>
+          </div>
         </div>
       </div>
 

@@ -478,7 +478,7 @@ export const RiderApp: React.FC<RiderAppProps> = ({
                             Deliver to: {order.customer_name}
                           </span>
                           <span className="font-bold text-[#E23744] tabular-nums">
-                            {order.payment_method === 'COD'
+                            {String(order.payment_method || '').toLowerCase() === 'cod'
                               ? `Collect ₹${order.grand_total} COD`
                               : 'Paid Online'}
                           </span>

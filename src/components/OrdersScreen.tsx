@@ -825,7 +825,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           <div className="flex items-center gap-2 text-neutral-600">
             <span className="font-semibold">Payment:</span>
             <span className="rounded-md bg-neutral-100 px-2 py-0.5 font-bold text-[#1C1C1C]">
-              {order.payment_method || 'COD'}
+              {(order.payment_method || 'COD').toUpperCase()}
             </span>
             {(order.payment_status?.toLowerCase() === 'paid' ||
               Boolean(order.razorpay_payment_id)) && (
@@ -1015,7 +1015,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   {order.restaurant_name}
                 </h2>
                 <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
-                  {displayOrderId} · {formatTime(order.created_at)} · {order.payment_method}
+                  {displayOrderId} · {formatTime(order.created_at)} · {(order.payment_method || 'COD').toUpperCase()}
                 </p>
               </div>
               <span className="font-display text-base font-extrabold text-[#1C1C1C] tabular-nums shrink-0">

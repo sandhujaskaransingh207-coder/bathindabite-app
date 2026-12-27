@@ -1397,6 +1397,8 @@ type OrderLifecycleMeta = Partial<
     | 'grocery_store_id'
     | 'food_status'
     | 'grocery_status'
+    | 'doorstep_payment_method'
+    | 'is_doorstep_paid'
     | 'grand_total'
   >
 >;
@@ -1471,6 +1473,8 @@ const OPTIONAL_ORDER_COLUMNS = [
   'delivered_at',
   'food_status',
   'grocery_status',
+  'doorstep_payment_method',
+  'is_doorstep_paid',
 ];
 
 const UUID_REGEX =
@@ -1533,7 +1537,7 @@ async function resolveCombinedOrderGroceryStoreId(
 }
 
 export async function createOrder(
-  payload: Omit<Order, 'id' | 'created_at' | 'status'>
+  payload: Omit<Order, 'id' | 'created_at' | 'status'> & { status?: OrderStatus }
 ): Promise<Order> {
   const generatedOrderId = payload.order_id || `BB-${Date.now().toString().slice(-6)}`;
   const pickupPin = payload.pickup_pin || generatePickupPin();
@@ -1569,6 +1573,11 @@ export async function createOrder(
     : null;
   const foodStatus = payload.food_status ?? (hasFoodItems ? 'pending' : null);
   const groceryStatus = payload.grocery_status ?? (hasGroceryItems ? 'pending' : null);
+  const orderStatus: OrderStatus = payload.status ?? 'pending';
+  const doorstepPaymentMethod =
+    payload.doorstep_payment_method ??
+    (String(payload.payment_method || '').toLowerCase() === 'cod' ? 'cod' : null);
+  const isDoorstepPaid = payload.is_doorstep_paid ?? false;
 
   const fallbackOrder: Order = {
     ...payload,
@@ -1590,6 +1599,8 @@ export async function createOrder(
     grocery_picked_up: payload.grocery_picked_up ?? false,
     food_status: foodStatus,
     grocery_status: groceryStatus,
+    doorstep_payment_method: doorstepPaymentMethod,
+    is_doorstep_paid: isDoorstepPaid,
     total_amount: payload.grand_total,
     payout: payload.item_total,
     razorpay_payment_id: payload.razorpay_payment_id ?? null,
@@ -1598,7 +1609,7 @@ export async function createOrder(
     restaurant_address: payload.restaurant_address ?? null,
     restaurant_lat: payload.restaurant_lat ?? null,
     restaurant_lng: payload.restaurant_lng ?? null,
-    status: 'Pending',
+    status: orderStatus,
     created_at: new Date().toISOString(),
   };
 
@@ -1648,10 +1659,12 @@ export async function createOrder(
       total_amount: payload.grand_total,
       payout: payload.food_subtotal ?? payload.item_total,
       payment_method: payload.payment_method,
+      doorstep_payment_method: doorstepPaymentMethod,
+      is_doorstep_paid: isDoorstepPaid,
       payment_status: payload.payment_status,
       razorpay_payment_id: payload.razorpay_payment_id ?? null,
       pickup_pin: pickupPin,
-      status: 'Pending',
+      status: orderStatus,
       instructions: payload.instructions,
     };
 
@@ -1758,6 +1771,8 @@ export async function createOrder(
       grocery_store_id: resolvedGroceryStoreId,
       food_status: foodStatus,
       grocery_status: groceryStatus,
+      doorstep_payment_method: doorstepPaymentMethod,
+      is_doorstep_paid: isDoorstepPaid,
       grand_total: payload.grand_total,
     });
 
@@ -1786,6 +1801,8 @@ export async function createOrder(
     grocery_store_id: resolvedGroceryStoreId,
     food_status: foodStatus,
     grocery_status: groceryStatus,
+    doorstep_payment_method: doorstepPaymentMethod,
+    is_doorstep_paid: isDoorstepPaid,
     grand_total: payload.grand_total,
   });
   await incrementMenuItemOrderCounts(normalizedItems);
@@ -1961,6 +1978,14 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
       row.grocery_status != null
         ? String(row.grocery_status)
         : meta.grocery_status ?? null,
+    doorstep_payment_method:
+      row.doorstep_payment_method != null
+        ? String(row.doorstep_payment_method)
+        : meta.doorstep_payment_method ?? null,
+    is_doorstep_paid:
+      row.is_doorstep_paid != null
+        ? Boolean(row.is_doorstep_paid)
+        : meta.is_doorstep_paid ?? false,
     delivery_fee:
       row.delivery_fee != null && Number.isFinite(Number(row.delivery_fee))
         ? Number(row.delivery_fee)

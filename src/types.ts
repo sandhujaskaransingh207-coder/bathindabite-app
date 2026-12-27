@@ -39,7 +39,7 @@ export type OrderStatus =
   | 'completed'
   | 'cancelled';
 
-export type PaymentMethod = 'ONLINE' | 'Online' | 'COD';
+export type PaymentMethod = 'ONLINE' | 'Online' | 'COD' | 'cod';
 
 export interface Restaurant {
   id: string;
@@ -172,6 +172,8 @@ export interface Order {
   total_amount?: number;
   payout?: number;
   payment_method: PaymentMethod;
+  doorstep_payment_method?: string | null;
+  is_doorstep_paid?: boolean;
   payment_status: string;
   razorpay_payment_id?: string | null;
   status: OrderStatus;

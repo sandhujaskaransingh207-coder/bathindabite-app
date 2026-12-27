@@ -102,7 +102,9 @@ create table if not exists public.orders (
   grand_total numeric(10,2) not null,
   total_amount numeric(10,2),
   payout numeric(10,2),
-  payment_method text not null check (payment_method in ('ONLINE', 'Online', 'COD')),
+  payment_method text not null check (payment_method in ('ONLINE', 'Online', 'COD', 'cod')),
+  doorstep_payment_method text default 'cod',
+  is_doorstep_paid boolean not null default false,
   payment_status text not null default 'Pending',
   razorpay_payment_id text,
   pickup_pin text,
@@ -111,9 +113,9 @@ create table if not exists public.orders (
   rider_phone text,
   rider_lat double precision,
   rider_lng double precision,
-  status text not null default 'Pending' check (
+  status text not null default 'pending' check (
     status in (
-      'Pending', 'Placed', 'Accepted', 'Preparing',
+      'pending', 'Pending', 'Placed', 'Accepted', 'Preparing',
       'Ready_for_Pickup', 'Handed_Over', 'Picked_Up',
       'Out_for_Delivery', 'Arriving_Nearby', 'Delivered', 'Cancelled',
       'PENDING', 'PLACED', 'ACCEPTED', 'PREPARING',
@@ -163,6 +165,8 @@ alter table public.orders add column if not exists delivery_gst_amount numeric(1
 alter table public.orders add column if not exists total_gst_amount numeric(10,2) default 0;
 alter table public.orders add column if not exists food_status text;
 alter table public.orders add column if not exists grocery_status text;
+alter table public.orders add column if not exists doorstep_payment_method text default 'cod';
+alter table public.orders add column if not exists is_doorstep_paid boolean not null default false;
 alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.restaurants add column if not exists is_online boolean not null default true;
 alter table public.restaurants add column if not exists open_time text;
