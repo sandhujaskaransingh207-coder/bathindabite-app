@@ -1408,6 +1408,7 @@ type OrderLifecycleMeta = Partial<
     | 'grocery_status'
     | 'doorstep_payment_method'
     | 'is_doorstep_paid'
+    | 'delivery_instructions'
     | 'grand_total'
   >
 >;
@@ -1484,6 +1485,7 @@ const OPTIONAL_ORDER_COLUMNS = [
   'grocery_status',
   'doorstep_payment_method',
   'is_doorstep_paid',
+  'delivery_instructions',
 ];
 
 const UUID_REGEX =
@@ -1619,6 +1621,7 @@ export async function createOrder(
     restaurant_lat: payload.restaurant_lat ?? null,
     restaurant_lng: payload.restaurant_lng ?? null,
     status: orderStatus,
+    delivery_instructions: payload.delivery_instructions ?? '',
     created_at: new Date().toISOString(),
   };
 
@@ -1675,6 +1678,7 @@ export async function createOrder(
       pickup_pin: pickupPin,
       status: orderStatus,
       instructions: payload.instructions,
+      delivery_instructions: payload.delivery_instructions ?? '',
     };
 
     let data: Record<string, unknown> | null = null;
@@ -1782,6 +1786,7 @@ export async function createOrder(
       grocery_status: groceryStatus,
       doorstep_payment_method: doorstepPaymentMethod,
       is_doorstep_paid: isDoorstepPaid,
+      delivery_instructions: payload.delivery_instructions ?? '',
       grand_total: payload.grand_total,
     });
 
@@ -1812,6 +1817,7 @@ export async function createOrder(
     grocery_status: groceryStatus,
     doorstep_payment_method: doorstepPaymentMethod,
     is_doorstep_paid: isDoorstepPaid,
+    delivery_instructions: payload.delivery_instructions ?? '',
     grand_total: payload.grand_total,
   });
   await incrementMenuItemOrderCounts(normalizedItems);
@@ -1995,6 +2001,10 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
       row.is_doorstep_paid != null
         ? Boolean(row.is_doorstep_paid)
         : meta.is_doorstep_paid ?? false,
+    delivery_instructions:
+      row.delivery_instructions != null
+        ? String(row.delivery_instructions)
+        : meta.delivery_instructions ?? '',
     delivery_fee:
       row.delivery_fee != null && Number.isFinite(Number(row.delivery_fee))
         ? Number(row.delivery_fee)

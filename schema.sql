@@ -125,6 +125,7 @@ create table if not exists public.orders (
     )
   ),
   instructions text default '',
+  delivery_instructions text default '',
   accepted_at timestamptz,
   ready_at timestamptz,
   rider_alerted_at timestamptz,
@@ -168,6 +169,7 @@ alter table public.orders add column if not exists food_status text;
 alter table public.orders add column if not exists grocery_status text;
 alter table public.orders add column if not exists doorstep_payment_method text default 'cod';
 alter table public.orders add column if not exists is_doorstep_paid boolean not null default false;
+alter table public.orders add column if not exists delivery_instructions text default '';
 alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.restaurants add column if not exists is_online boolean not null default true;
 alter table public.restaurants add column if not exists break_until timestamptz;

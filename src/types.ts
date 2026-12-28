@@ -179,6 +179,7 @@ export interface Order {
   razorpay_payment_id?: string | null;
   status: OrderStatus;
   instructions: string;
+  delivery_instructions?: string | null;
   pickup_pin?: string | null;
   rider_id?: string | null;
   created_at: string;

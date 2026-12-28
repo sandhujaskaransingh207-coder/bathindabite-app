@@ -2,19 +2,24 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  BellOff,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  DoorOpen,
   Heart,
   Lock,
   MapPin,
   Minus,
+  PhoneOff,
   Plus,
   Receipt,
+  ShieldCheck,
   ShoppingBasket,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import {
@@ -267,6 +272,36 @@ function computeCheckoutBill(params: {
   };
 }
 
+type DeliveryCardTab = 'delivery_type' | 'instructions';
+
+interface DeliveryInstructionCardDef {
+  id: 'directions' | 'leave_at_door' | 'avoid_calling' | 'avoid_bell' | 'leave_with_security';
+  label: string;
+}
+
+const DELIVERY_INSTRUCTION_CARDS: readonly DeliveryInstructionCardDef[] = [
+  { id: 'directions', label: 'Directions to reach' },
+  { id: 'leave_at_door', label: 'Leave at the door' },
+  { id: 'avoid_calling', label: 'Avoid calling' },
+  { id: 'avoid_bell', label: 'Avoid ringing bell' },
+  { id: 'leave_with_security', label: 'Leave with security' },
+] as const;
+
+function renderDeliveryInstructionIcon(id: DeliveryInstructionCardDef['id']) {
+  switch (id) {
+    case 'directions':
+      return <MapPin className="w-5 h-5 stroke-[1.75]" />;
+    case 'leave_at_door':
+      return <DoorOpen className="w-5 h-5 stroke-[1.75]" />;
+    case 'avoid_calling':
+      return <PhoneOff className="w-5 h-5 stroke-[1.75]" />;
+    case 'avoid_bell':
+      return <BellOff className="w-5 h-5 stroke-[1.75]" />;
+    case 'leave_with_security':
+      return <ShieldCheck className="w-5 h-5 stroke-[1.75]" />;
+  }
+}
+
 export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   isOpen,
   onClose,
@@ -314,6 +349,11 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [pinStatusNote, setPinStatusNote] = useState<string | null>(null);
   const [selectedPills, setSelectedPills] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
+  const [deliveryCardTab, setDeliveryCardTab] = useState<DeliveryCardTab>('delivery_type');
+  const [selectedDeliveryInstructions, setSelectedDeliveryInstructions] = useState<
+    DeliveryInstructionCardDef['id'][]
+  >([]);
+  const [directionsText, setDirectionsText] = useState('');
   const [deliveryTip, setDeliveryTip] = useState<number>(0);
   const [showTipSelector, setShowTipSelector] = useState<boolean>(false);
   const [isOtherTipMode, setIsOtherTipMode] = useState<boolean>(false);
@@ -366,6 +406,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       setShowGstBreakdown(false);
       setShowExpandedMapModal(false);
       setIsGroceriesExpanded(false);
+      setDeliveryCardTab('delivery_type');
       setPinStatusNote(null);
       needsGeocodeRef.current = false;
       userManuallyDraggedRef.current = false;
@@ -1056,6 +1097,23 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       .filter(Boolean)
       .join(', ');
 
+    const deliveryInstructionParts: string[] = [];
+    const trimmedDirections = directionsText.trim();
+    for (const card of DELIVERY_INSTRUCTION_CARDS) {
+      if (!selectedDeliveryInstructions.includes(card.id)) continue;
+      if (card.id === 'directions') {
+        deliveryInstructionParts.push(
+          trimmedDirections ? `Directions to reach: ${trimmedDirections}` : card.label
+        );
+      } else {
+        deliveryInstructionParts.push(card.label);
+      }
+    }
+    if (trimmedDirections && !selectedDeliveryInstructions.includes('directions')) {
+      deliveryInstructionParts.push(`Directions to reach: ${trimmedDirections}`);
+    }
+    const deliveryInstructionsCombined = deliveryInstructionParts.join(', ');
+
     const mapsLink = `https://www.google.com/maps?q=${finalLat},${finalLng}`;
     const persistedLocation: LocationData = {
       label: `${finalLocality}, Bathinda`,
@@ -1166,10 +1224,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         pickup_pin: pickupPin,
         status: 'pending',
         instructions: instructionsCombined,
+        delivery_instructions: deliveryInstructionsCombined,
       });
 
       setIsPlacingOrder(false);
       setGroceryQuantities({});
+      setSelectedDeliveryInstructions([]);
+      setDirectionsText('');
       onOnlineOrderConfirmed(createdOrder, updatedSession);
     } catch (err) {
       setIsPlacingOrder(false);
@@ -1576,6 +1637,165 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             </div>
           )}
 
+          {/* Swiggy-Style Delivery Type & Instructions Tabbed Card */}
+          <section
+            aria-label="Delivery Type and Instructions"
+            className="rounded-2xl bg-white p-3.5 shadow-xs border border-neutral-100 space-y-3"
+          >
+            {/* Top Segmented Tab Bar */}
+            <div
+              role="tablist"
+              aria-label="Delivery options"
+              className="grid grid-cols-2 gap-1 rounded-xl bg-neutral-100 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deliveryCardTab === 'delivery_type'}
+                onClick={() => {
+                  triggerHaptic(8);
+                  setDeliveryCardTab('delivery_type');
+                }}
+                className={`min-h-[38px] rounded-lg px-3 text-xs transition-all flex items-center justify-center ${
+                  deliveryCardTab === 'delivery_type'
+                    ? 'bg-[#111827] text-white font-bold shadow-xs'
+                    : 'text-neutral-500 font-semibold hover:text-[#111827]'
+                }`}
+              >
+                Delivery Type
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deliveryCardTab === 'instructions'}
+                onClick={() => {
+                  triggerHaptic(8);
+                  setDeliveryCardTab('instructions');
+                }}
+                className={`min-h-[38px] rounded-lg px-3 text-xs transition-all flex items-center justify-center gap-1.5 ${
+                  deliveryCardTab === 'instructions'
+                    ? 'bg-[#111827] text-white font-bold shadow-xs'
+                    : 'text-neutral-500 font-semibold hover:text-[#111827]'
+                }`}
+              >
+                <span>Instructions</span>
+                {selectedDeliveryInstructions.length > 0 && (
+                  <span
+                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold tabular-nums flex items-center justify-center ${
+                      deliveryCardTab === 'instructions'
+                        ? 'bg-white text-[#111827]'
+                        : 'bg-[#111827] text-white'
+                    }`}
+                  >
+                    {selectedDeliveryInstructions.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {deliveryCardTab === 'delivery_type' ? (
+              <div
+                role="tabpanel"
+                aria-label="Delivery Type"
+                className="rounded-xl border-2 border-[#111827] bg-[#111827]/[0.03] p-3.5 flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#111827] text-white flex items-center justify-center shrink-0 mt-0.5">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-display text-xs font-extrabold text-[#111827] leading-snug">
+                      Standard Doorstep Delivery (25–30 mins)
+                    </p>
+                    <span
+                      aria-hidden="true"
+                      className="w-5 h-5 rounded-full bg-[#111827] text-white flex items-center justify-center shrink-0"
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-neutral-600 mt-1 leading-snug">
+                    Pay on Doorstep via UPI QR or Cash when rider arrives
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div role="tabpanel" aria-label="Delivery Instructions" className="space-y-3">
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                  {DELIVERY_INSTRUCTION_CARDS.map((card) => {
+                    const isSelected = selectedDeliveryInstructions.includes(card.id);
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          triggerHaptic(10);
+                          setSelectedDeliveryInstructions((prev) =>
+                            prev.includes(card.id)
+                              ? prev.filter((item) => item !== card.id)
+                              : [...prev, card.id]
+                          );
+                        }}
+                        className={`relative w-[100px] h-[100px] shrink-0 rounded-2xl border p-2.5 flex flex-col items-start justify-between text-left transition-all active:scale-95 ${
+                          isSelected
+                            ? 'border-[#111827] bg-[#111827]/[0.05] text-[#111827] ring-1 ring-[#111827]'
+                            : 'border-neutral-200 bg-neutral-50/70 text-neutral-600 hover:border-neutral-300'
+                        }`}
+                      >
+                        <div className="w-full flex items-start justify-between gap-1">
+                          <span
+                            className={
+                              isSelected ? 'text-[#111827]' : 'text-neutral-700'
+                            }
+                          >
+                            {renderDeliveryInstructionIcon(card.id)}
+                          </span>
+                          {isSelected && (
+                            <span
+                              aria-hidden="true"
+                              className="w-4 h-4 rounded-full bg-[#111827] text-white flex items-center justify-center shrink-0"
+                            >
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] leading-tight ${
+                            isSelected
+                              ? 'font-extrabold text-[#111827]'
+                              : 'font-semibold text-neutral-700'
+                          }`}
+                        >
+                          {card.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedDeliveryInstructions.includes('directions') && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="delivery-directions-input"
+                      className="block text-[11px] font-bold text-[#111827]"
+                    >
+                      Directions to reach
+                    </label>
+                    <input
+                      id="delivery-directions-input"
+                      type="text"
+                      value={directionsText}
+                      onChange={(e) => setDirectionsText(e.target.value)}
+                      placeholder="e.g. Take right after park, blue gate opposite ATM"
+                      className="w-full min-h-[42px] rounded-xl border border-neutral-300 bg-neutral-50 px-3 text-xs font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:border-[#111827] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
           {/* Swiggy-Style Bill Summary Card */}
           <div className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5 relative">
             <div className="flex items-center gap-2 text-xs font-bold text-[#1C1C1C]">
@@ -1809,23 +2029,6 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
-                  Bathinda Locality
-                </label>
-                <select
-                  value={locality}
-                  onChange={(e) => handleLocalityChange(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
-                >
-                  {BATHINDA_LOCALITIES.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-neutral-500 mb-1">
                   House No. / Street / Landmark
                 </label>
                 <input
@@ -1838,40 +2041,6 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                   }}
                   placeholder="e.g. House No. 114, Street 4, Near Park"
                   className="w-full min-h-[44px] rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 text-sm font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-[11px] font-semibold text-neutral-500">
-                    Street / Area Address (Or drag map pin)
-                  </label>
-                  <button
-                    type="button"
-                    disabled={geocodingAddress}
-                    onClick={() =>
-                      void runForwardGeocodeForAddress(
-                        streetAddress.trim() || houseLandmark.trim() || locality,
-                        locality,
-                        true,
-                        true
-                      )
-                    }
-                    className="text-[11px] font-bold text-[#E23744] hover:underline disabled:opacity-50"
-                  >
-                    {geocodingAddress ? 'Locating...' : 'Pin This Address'}
-                  </button>
-                </div>
-                <textarea
-                  rows={2}
-                  value={streetAddress}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setStreetAddress(val);
-                    scheduleGeocodeFromTypedInputs(houseLandmark, val, locality);
-                  }}
-                  placeholder="e.g. Model Town Phase 1, Bathinda"
-                  className="w-full rounded-xl border border-neutral-200 bg-[#F4F5F7]/60 px-3 py-2 text-xs font-medium text-[#1C1C1C] focus:border-[#E23744] focus:bg-white focus:outline-none"
                 />
               </div>
 

@@ -32,7 +32,6 @@ export const BATHINDA_LOCALITIES = [
 
 export const QUICK_INSTRUCTIONS = [
   'Make it spicy',
-  "Don't ring bell",
   'Extra chutney',
   'Less oil',
   'No onion / garlic',
