@@ -400,7 +400,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                               </span>
                               {otherMin > sellingPrice && (
                                 <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
-                                  ₹{otherMin}
+                                  Other apps: ₹{otherMin}
                                 </span>
                               )}
                             </div>

@@ -172,7 +172,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
       {
         title: restaurant.offer_text
           ? restaurant.offer_text.toUpperCase()
-          : '10%–30% LOWER PRICES',
+          : '20% LOWER PRICES',
         subtitle: 'ON ALL MENU ITEMS |',
       },
       {

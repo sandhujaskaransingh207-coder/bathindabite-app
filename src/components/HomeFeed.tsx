@@ -334,14 +334,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         (m) => m.other_app_price && m.other_app_price > getCustomerAppPrice(m)
       );
 
-      let percentLower = 35;
+      let percentLower = 20;
       if (itemsWithOtherPrice.length > 0) {
         const avgPct =
-          itemsWithOtherPrice.reduce((sum, m) => {
-            const other = m.other_app_price!;
-            const appPrice = getCustomerAppPrice(m);
-            return sum + ((other - appPrice) / other) * 100;
-          }, 0) / itemsWithOtherPrice.length;
+          itemsWithOtherPrice.reduce(
+            (sum, m) => sum + getMenuItemPriceMetrics(m).percentLower,
+            0
+          ) / itemsWithOtherPrice.length;
         percentLower = Math.max(10, Math.round(avgPct));
       }
 
@@ -791,7 +790,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               <span>BATHINDABITE vs OTHER APPS</span>
             </p>
             <h2 className="font-display text-xl font-black tracking-tight text-[#E6007A] leading-tight mt-0.5">
-              30-40% LOWER PRICES
+              20% LOWER PRICES
             </h2>
           </div>
 
@@ -1058,7 +1057,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           </span>
                           {otherMin > sellingPrice && (
                             <span className="text-xs font-medium text-neutral-400 line-through tabular-nums">
-                              ₹{otherMin}
+                              Other apps: ₹{otherMin}
                             </span>
                           )}
                         </div>

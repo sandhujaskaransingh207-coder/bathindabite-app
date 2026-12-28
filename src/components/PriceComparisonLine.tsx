@@ -135,9 +135,13 @@ export function getMenuItemPriceMetrics(
     };
   }
 
-  const percentLower = appPrice >= 70 ? 30 : 20;
-  const otherMin = Math.round(appPrice * 1.4);
-  const otherMax = Math.round(appPrice * 1.55);
+  const basePrice = sellingPrice > 0 ? sellingPrice : appPrice;
+  const otherMin = Math.round(basePrice * 1.2);
+  const otherMax = Math.round(basePrice * 1.25);
+  const percentLower =
+    otherMax > basePrice
+      ? Math.max(1, Math.round(((otherMax - basePrice) / otherMax) * 100))
+      : 20;
 
   return {
     percentLower,
