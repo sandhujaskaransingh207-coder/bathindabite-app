@@ -147,7 +147,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
       locality: 'Bathinda',
       cuisines: [],
       image_url: (dish.image_url || dish.image || '').trim(),
-      is_open: true,
+      is_open: false,
+      is_online: false,
       rating: 4.3,
       delivery_time: '25-30 mins',
       min_order: 99,
@@ -365,9 +366,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                     const restAvailability = rest
                       ? getRestaurantAvailability(rest, new Date(clockTick))
                       : null;
-                    const isRestUnavailable = Boolean(
-                      restAvailability && !restAvailability.isOpen
-                    );
+                    const isRestUnavailable =
+                      !restAvailability || !restAvailability.isOpen;
                     const isRestOnBreak = Boolean(restAvailability?.isOnBreak);
                     const sellingPrice = getItemSellingPrice(dish);
                     const { otherMin } = getMenuItemPriceMetrics(dish);

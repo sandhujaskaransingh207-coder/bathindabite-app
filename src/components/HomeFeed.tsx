@@ -421,7 +421,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       const restAvailability = rest
         ? getRestaurantAvailability(rest, new Date(clockTick))
         : null;
-      const isRestaurantUnavailable = Boolean(restAvailability && !restAvailability.isOpen);
+      const isRestaurantUnavailable = !restAvailability || !restAvailability.isOpen;
       const isRestaurantOnBreak = Boolean(restAvailability?.isOnBreak);
       const appPrice = getCustomerAppPrice(item);
       const sellingPrice = getItemSellingPrice(item);
@@ -1001,9 +1001,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   const dishRestAvailability = dishRestaurant
                     ? getRestaurantAvailability(dishRestaurant, new Date(clockTick))
                     : null;
-                  const isRestUnavailable = Boolean(
-                    dishRestAvailability && !dishRestAvailability.isOpen
-                  );
+                  const isRestUnavailable =
+                    !dishRestAvailability || !dishRestAvailability.isOpen;
                   const isRestOnBreak = Boolean(dishRestAvailability?.isOnBreak);
                   const isUnavailable = dish.is_available === false || !dish.in_stock;
 
@@ -1013,7 +1012,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                     locality: 'Bathinda',
                     cuisines: [],
                     image_url: dishImage || '',
-                    is_open: true,
+                    is_open: false,
+                    is_online: false,
                     rating: 4.3,
                     delivery_time: '25-30 mins',
                     min_order: 99,

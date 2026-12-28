@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ChevronUp,
   Heart,
@@ -157,6 +158,115 @@ const formatCurrencyValue = (amount: number): string => {
     : String(Math.round(rounded));
 };
 
+interface SelectedGroceryEntry {
+  item: GroceryItem;
+  qty: number;
+}
+
+function deduplicateGroceryItems(items: GroceryItem[]): GroceryItem[] {
+  const seen = new Set<string>();
+  const unique: GroceryItem[] = [];
+  for (const item of items) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    unique.push(item);
+  }
+  return unique;
+}
+
+interface CheckoutBillBreakdown {
+  foodSubtotal: number;
+  groceryItemCount: number;
+  grocerySubtotal: number;
+  multiStopRiderFee: number;
+  deliveryFee: number;
+  rainSurge: number;
+  deliveryTip: number;
+  basePlatformFee: number;
+  platformGst: number;
+  platformFeeInclGst: number;
+  itemGst: number;
+  deliveryGst: number;
+  packagingAndHandlingFee: number;
+  platformAndHandlingCharges: number;
+  totalGst: number;
+  toPay: number;
+}
+
+function computeCheckoutBill(params: {
+  foodCart: CartItem[];
+  selectedGroceries: SelectedGroceryEntry[];
+  distanceKm: number;
+  deliveryTip: number;
+  settings: AppSettings | null;
+}): CheckoutBillBreakdown {
+  const foodSubtotal = round2(
+    params.foodCart.reduce(
+      (sum, entry) => sum + getItemSellingPrice(entry.item) * entry.quantity,
+      0
+    )
+  );
+
+  const uniqueGroceryMap = new Map<string, SelectedGroceryEntry>();
+  for (const entry of params.selectedGroceries) {
+    if (!entry.item?.id || entry.item.in_stock === false || entry.qty <= 0) continue;
+    const safeQty = Math.max(0, Math.floor(entry.qty));
+    if (safeQty <= 0) continue;
+    uniqueGroceryMap.set(entry.item.id, { item: entry.item, qty: safeQty });
+  }
+  const cleanGroceries = Array.from(uniqueGroceryMap.values());
+
+  const groceryItemCount = cleanGroceries.reduce((sum, entry) => sum + entry.qty, 0);
+  const grocerySubtotal = round2(
+    cleanGroceries.reduce((sum, entry) => sum + (Number(entry.item.price) || 0) * entry.qty, 0)
+  );
+  const multiStopRiderFee = groceryItemCount > 0 ? GROCERY_ADDON_FEE : 0;
+
+  const rainSurge = round2(params.settings?.rain_surge_fee ?? 0);
+  const deliveryFee = round2(computeTieredDeliveryFee(params.distanceKm, params.settings));
+  const deliveryTip = round2(Math.max(0, Number(params.deliveryTip) || 0));
+
+  const basePlatformFee =
+    foodSubtotal < (params.settings?.order_threshold ?? 130)
+      ? (params.settings?.platform_fee_small ?? 12)
+      : (params.settings?.platform_fee_large ?? 12);
+  const platformGst = round2(basePlatformFee * PLATFORM_GST_RATE);
+  const platformFeeInclGst = round2(basePlatformFee + platformGst);
+  const itemGst = round2(foodSubtotal * FOOD_GST_RATE);
+  const deliveryGst = round2(deliveryFee * DELIVERY_GST_RATE);
+  const packagingAndHandlingFee = round2(deliveryGst + itemGst);
+  const platformAndHandlingCharges = round2(platformFeeInclGst + packagingAndHandlingFee);
+  const totalGst = round2(itemGst + deliveryGst + platformGst);
+
+  const toPay = round2(
+    foodSubtotal +
+      grocerySubtotal +
+      multiStopRiderFee +
+      deliveryFee +
+      deliveryTip +
+      platformAndHandlingCharges
+  );
+
+  return {
+    foodSubtotal,
+    groceryItemCount,
+    grocerySubtotal,
+    multiStopRiderFee,
+    deliveryFee,
+    rainSurge,
+    deliveryTip,
+    basePlatformFee,
+    platformGst,
+    platformFeeInclGst,
+    itemGst,
+    deliveryGst,
+    packagingAndHandlingFee,
+    platformAndHandlingCharges,
+    totalGst,
+    toPay,
+  };
+}
+
 export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   isOpen,
   onClose,
@@ -214,6 +324,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
+  const [isGroceriesExpanded, setIsGroceriesExpanded] = useState<boolean>(false);
   const [settings, setSettings] = useState<AppSettings | null>(() => getCachedAppSettings());
   const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !getCachedAppSettings());
   const [optimisticQtyOverrides, setOptimisticQtyOverrides] = useState<Record<string, number>>({});
@@ -254,6 +365,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       setErrorInfo(null);
       setShowGstBreakdown(false);
       setShowExpandedMapModal(false);
+      setIsGroceriesExpanded(false);
       setPinStatusNote(null);
       needsGeocodeRef.current = false;
       userManuallyDraggedRef.current = false;
@@ -577,68 +689,48 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   if (!shouldRender || effectiveCart.length === 0 || !restaurant) return null;
 
   const totalCartItems = effectiveCart.reduce((sum, c) => sum + c.quantity, 0);
-  const itemTotal = round2(
-    effectiveCart.reduce((sum, c) => sum + getItemSellingPrice(c.item) * c.quantity, 0)
-  );
 
-  const selectedGroceryEntries = groceryItems
+  const uniqueGroceryItems = deduplicateGroceryItems(groceryItems);
+  const selectedGroceryEntries: SelectedGroceryEntry[] = uniqueGroceryItems
     .filter((item) => item.in_stock !== false)
     .map((item) => ({
       item,
-      qty: groceryQuantities[item.id] || 0,
+      qty: Math.max(0, Math.floor(groceryQuantities[item.id] || 0)),
     }))
     .filter((entry) => entry.qty > 0);
 
-  const totalGroceryQty = selectedGroceryEntries.reduce(
-    (sum, entry) => sum + entry.qty,
-    0
-  );
-  const groceryTotal = round2(
-    selectedGroceryEntries.reduce((sum, entry) => sum + entry.item.price * entry.qty, 0)
-  );
-  const groceryAddonFee = totalGroceryQty > 0 ? GROCERY_ADDON_FEE : 0;
+  const bill = computeCheckoutBill({
+    foodCart: effectiveCart,
+    selectedGroceries: selectedGroceryEntries,
+    distanceKm,
+    deliveryTip,
+    settings,
+  });
 
-  const baseDeliveryFee = settings?.base_delivery_fee ?? 30;
-  const baseDeliveryKm = settings?.base_delivery_km ?? 3;
-  const extraPerKmFee = settings?.extra_per_km_fee ?? 8;
-  const rainSurge = settings?.rain_surge_fee ?? 0;
-  const standardDeliveryFee =
-    distanceKm <= baseDeliveryKm
-      ? baseDeliveryFee
-      : Math.round(baseDeliveryFee + (distanceKm - baseDeliveryKm) * extraPerKmFee);
-  const deliveryFee = round2(standardDeliveryFee + rainSurge);
-
-  const basePlatformFee =
-    itemTotal < (settings?.order_threshold ?? 130)
-      ? (settings?.platform_fee_small ?? 12)
-      : (settings?.platform_fee_large ?? 12);
-  const platformGst = round2(basePlatformFee * PLATFORM_GST_RATE);
-  const platformFeeInclGst = round2(basePlatformFee + platformGst);
-  const deliveryGst = round2(deliveryFee * DELIVERY_GST_RATE);
-  const itemGst = round2(itemTotal * FOOD_GST_RATE);
-  const restaurantAndDeliveryGst = round2(deliveryGst + itemGst);
-  const gstAndOtherChargesTotal = round2(
-    platformFeeInclGst + restaurantAndDeliveryGst
-  );
-  const toPay = round2(
-    itemTotal +
-      groceryTotal +
-      deliveryFee +
-      deliveryTip +
-      gstAndOtherChargesTotal +
-      groceryAddonFee
-  );
+  const itemTotal = bill.foodSubtotal;
+  const totalGroceryQty = bill.groceryItemCount;
+  const groceryTotal = bill.grocerySubtotal;
+  const groceryAddonFee = bill.multiStopRiderFee;
+  const rainSurge = bill.rainSurge;
+  const deliveryFee = bill.deliveryFee;
+  const platformFeeInclGst = bill.platformFeeInclGst;
+  const restaurantAndDeliveryGst = bill.packagingAndHandlingFee;
+  const gstAndOtherChargesTotal = bill.platformAndHandlingCharges;
+  const toPay = bill.toPay;
 
   const handleIncrementGrocery = (itemId: string) => {
-    const targetItem = groceryItems.find((item) => item.id === itemId);
+    const targetItem = uniqueGroceryItems.find((item) => item.id === itemId);
     if (!targetItem || targetItem.in_stock === false) return;
     setGroceryQuantities((prev) => {
-      const currentTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      const currentTotal = uniqueGroceryItems.reduce((sum, item) => {
+        if (item.in_stock === false) return sum;
+        return sum + Math.max(0, Math.floor(prev[item.id] || 0));
+      }, 0);
       if (currentTotal >= MAX_GROCERY_ITEMS) return prev;
       triggerHaptic(20);
       return {
         ...prev,
-        [itemId]: (prev[itemId] || 0) + 1,
+        [itemId]: Math.max(0, Math.floor(prev[itemId] || 0)) + 1,
       };
     });
   };
@@ -1023,20 +1115,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       const foodStatus = hasFoodItems ? 'pending' : null;
       const groceryStatus = hasGroceryAddon ? 'pending' : null;
 
-      const finalDeliveryGst = round2(finalDeliveryFee * DELIVERY_GST_RATE);
-      const finalRestaurantAndDeliveryGst = round2(finalDeliveryGst + itemGst);
-      const finalGstAndOtherChargesTotal = round2(
-        platformFeeInclGst + finalRestaurantAndDeliveryGst
-      );
-      const finalTotalGst = round2(finalDeliveryGst + itemGst + platformGst);
-      const finalGrandTotal = round2(
-        itemTotal +
-          groceryTotal +
-          finalDeliveryFee +
-          deliveryTip +
-          finalGstAndOtherChargesTotal +
-          groceryAddonFee
-      );
+      const finalBill = computeCheckoutBill({
+        foodCart: effectiveCart,
+        selectedGroceries: selectedGroceryEntries,
+        distanceKm: finalDistanceKm,
+        deliveryTip,
+        settings,
+      });
 
       const createdOrder = await createOrder({
         order_id: generatedOrderId,
@@ -1055,25 +1140,25 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         delivery_lng: finalLng,
         maps_link: mapsLink,
         items_json: normalizedCartItems,
-        item_total: itemTotal,
-        food_subtotal: itemTotal,
-        delivery_fee: finalDeliveryFee,
+        item_total: finalBill.foodSubtotal,
+        food_subtotal: finalBill.foodSubtotal,
+        delivery_fee: finalBill.deliveryFee,
         distance_km: finalDistanceKm,
-        rider_payout: finalDeliveryFee,
-        platform_fee: basePlatformFee,
-        food_gst: itemGst,
-        delivery_gst: finalDeliveryGst,
-        platform_gst: platformGst,
-        total_gst: finalTotalGst,
-        delivery_tip: deliveryTip,
+        rider_payout: finalBill.deliveryFee,
+        platform_fee: finalBill.basePlatformFee,
+        food_gst: finalBill.itemGst,
+        delivery_gst: finalBill.deliveryGst,
+        platform_gst: finalBill.platformGst,
+        total_gst: finalBill.totalGst,
+        delivery_tip: finalBill.deliveryTip,
         grocery_store_id: groceryStoreId,
         grocery_items: groceryOrderItems,
-        grocery_total: groceryTotal,
-        grocery_addon_fee: groceryAddonFee,
+        grocery_total: finalBill.grocerySubtotal,
+        grocery_addon_fee: finalBill.multiStopRiderFee,
         grocery_picked_up: false,
         food_status: foodStatus,
         grocery_status: groceryStatus,
-        grand_total: finalGrandTotal,
+        grand_total: finalBill.toPay,
         payment_method: 'cod',
         doorstep_payment_method: 'cod',
         is_doorstep_paid: false,
@@ -1202,150 +1287,192 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             ))}
           </div>
 
-          {/* Daily Essentials Grocery Add-On (Shown when restaurant has paired_grocery_store_id) */}
+          {/* Daily Essentials Grocery Add-On (Collapsible Dropdown, Closed by Default) */}
           {Boolean(restaurant.paired_grocery_store_id) && (
             <section
               aria-label="Daily Essentials Grocery Add-On"
-              className="rounded-2xl bg-white p-4 shadow-xs border border-[#24963F]/20 space-y-3"
+              className="rounded-2xl bg-white shadow-xs border border-[#24963F]/20 overflow-hidden"
             >
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center shrink-0 mt-0.5">
-                  <ShoppingBasket className="w-4 h-4" />
+              <button
+                type="button"
+                aria-expanded={isGroceriesExpanded}
+                onClick={() => {
+                  triggerHaptic(10);
+                  setIsGroceriesExpanded((prev) => !prev);
+                }}
+                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-neutral-50/70 active:bg-neutral-100/70 transition-colors"
+              >
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="w-9 h-9 rounded-xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center shrink-0 mt-0.5">
+                    <ShoppingBasket className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-display text-xs font-extrabold text-[#1C1C1C] leading-snug">
+                      Need Milk, Bread, Cold Drinks or Snacks?
+                    </p>
+                    <p className="text-[11px] text-neutral-600 mt-0.5 tabular-nums">
+                      {totalGroceryQty > 0
+                        ? `₹${formatCurrencyValue(groceryTotal)} + ₹${groceryAddonFee} Multi-Stop Rider Fee`
+                        : `Add up to ${MAX_GROCERY_ITEMS} daily essentials · ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee`}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-display text-xs font-extrabold text-[#1C1C1C] leading-snug">
-                    Need Milk, Bread, Cold Drinks or Snacks? Add up to 10 daily essentials!
-                  </p>
-                  <p className="text-[11px] text-neutral-600 mt-1 tabular-nums">
-                    {totalGroceryQty > 0
-                      ? `${totalGroceryQty}/${MAX_GROCERY_ITEMS} selected · ₹${groceryTotal} + ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee`
-                      : `Add up to ${MAX_GROCERY_ITEMS} items · ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee applies once added`}
-                  </p>
-                </div>
-              </div>
 
-              {loadingGroceries ? (
-                <div className="space-y-2 pt-1">
-                  <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
-                  <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
+                <div className="flex items-center gap-2 shrink-0">
+                  {totalGroceryQty > 0 && (
+                    <span className="inline-flex items-center rounded-md bg-[#24963F] text-white px-2 py-0.5 text-[11px] font-extrabold tabular-nums whitespace-nowrap">
+                      {totalGroceryQty} added
+                    </span>
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="w-7 h-7 rounded-full bg-neutral-100 text-neutral-700 flex items-center justify-center"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        isGroceriesExpanded ? 'rotate-180' : 'rotate-0'
+                      }`}
+                    />
+                  </span>
                 </div>
-              ) : groceryItems.length === 0 ? (
-                <p className="text-xs text-neutral-500 pt-1">
-                  No daily essentials are currently available at the paired store.
-                </p>
-              ) : (
-                <div className="space-y-2 pt-1 max-h-60 overflow-y-auto pr-0.5">
-                  {groceryItems.map((gItem) => {
-                    const isOutOfStock = gItem.in_stock === false;
-                    const qty = isOutOfStock ? 0 : groceryQuantities[gItem.id] || 0;
-                    const limitReached = totalGroceryQty >= MAX_GROCERY_ITEMS;
-                    return (
-                      <div
-                        key={gItem.id}
-                        aria-disabled={isOutOfStock}
-                        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-opacity ${
-                          isOutOfStock
-                            ? 'bg-neutral-100/90 border-neutral-200 opacity-65 grayscale'
-                            : 'bg-[#F4F5F7]/75 border-neutral-200/70'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <p
-                              className={`text-xs font-bold truncate ${
-                                isOutOfStock ? 'text-neutral-500' : 'text-[#1C1C1C]'
+              </button>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  isGroceriesExpanded
+                    ? 'grid-rows-[1fr] opacity-100'
+                    : 'grid-rows-[0fr] opacity-0'
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className="px-4 pb-4 pt-1 border-t border-neutral-100 space-y-2.5">
+                    {loadingGroceries ? (
+                      <div className="space-y-2 pt-2">
+                        <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
+                        <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
+                      </div>
+                    ) : uniqueGroceryItems.length === 0 ? (
+                      <p className="text-xs text-neutral-500 pt-2">
+                        No daily essentials are currently available at the paired store.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 pt-2 max-h-60 overflow-y-auto pr-0.5">
+                        {uniqueGroceryItems.map((gItem) => {
+                          const isOutOfStock = gItem.in_stock === false;
+                          const qty = isOutOfStock
+                            ? 0
+                            : Math.max(0, Math.floor(groceryQuantities[gItem.id] || 0));
+                          const limitReached = totalGroceryQty >= MAX_GROCERY_ITEMS;
+                          return (
+                            <div
+                              key={gItem.id}
+                              aria-disabled={isOutOfStock}
+                              className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-opacity ${
+                                isOutOfStock
+                                  ? 'bg-neutral-100/90 border-neutral-200 opacity-65 grayscale'
+                                  : 'bg-[#F4F5F7]/75 border-neutral-200/70'
                               }`}
                             >
-                              {gItem.name}
-                            </p>
-                            {isOutOfStock && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-neutral-200 border border-neutral-300 text-[10px] font-extrabold text-neutral-700 whitespace-nowrap shrink-0">
-                                Out of Stock
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
-                            ₹{gItem.price}
-                            {gItem.unit ? ` · ${gItem.unit}` : ''}
-                            {gItem.category ? ` · ${gItem.category}` : ''}
-                          </p>
-                        </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <p
+                                    className={`text-xs font-bold truncate ${
+                                      isOutOfStock ? 'text-neutral-500' : 'text-[#1C1C1C]'
+                                    }`}
+                                  >
+                                    {gItem.name}
+                                  </p>
+                                  {isOutOfStock && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-neutral-200 border border-neutral-300 text-[10px] font-extrabold text-neutral-700 whitespace-nowrap shrink-0">
+                                      Out of Stock
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
+                                  ₹{gItem.price}
+                                  {gItem.unit ? ` · ${gItem.unit}` : ''}
+                                  {gItem.category ? ` · ${gItem.category}` : ''}
+                                </p>
+                              </div>
 
-                        {qty === 0 || isOutOfStock ? (
-                          <button
-                            type="button"
-                            disabled={isOutOfStock || limitReached}
-                            onClick={() => handleIncrementGrocery(gItem.id)}
-                            aria-label={
-                              isOutOfStock
-                                ? `${gItem.name} is out of stock`
-                                : `Add ${gItem.name}`
-                            }
-                            title={
-                              isOutOfStock
-                                ? 'Out of Stock'
-                                : limitReached
-                                  ? `Maximum ${MAX_GROCERY_ITEMS} grocery items reached`
-                                  : `Add ${gItem.name}`
-                            }
-                            className={`min-h-[36px] px-3 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-transform ${
-                              isOutOfStock
-                                ? 'border-neutral-300 bg-neutral-200/70 text-neutral-500 cursor-not-allowed'
-                                : 'border-[#24963F] bg-white text-[#24963F] active:scale-95 disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400 disabled:cursor-not-allowed'
-                            }`}
-                          >
-                            + Add
-                          </button>
-                        ) : (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleDecrementGrocery(gItem.id)}
-                                className="w-6 h-7 flex items-center justify-center"
-                                aria-label={
-                                  qty === 1
-                                    ? `Remove ${gItem.name}`
-                                    : `Decrease ${gItem.name}`
-                                }
-                              >
-                                <Minus className="w-3.5 h-3.5" />
-                              </button>
-                              <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
-                                {qty}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={limitReached}
-                                onClick={() => handleIncrementGrocery(gItem.id)}
-                                className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
-                                aria-label={`Add one more ${gItem.name}`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
+                              {qty === 0 || isOutOfStock ? (
+                                <button
+                                  type="button"
+                                  disabled={isOutOfStock || limitReached}
+                                  onClick={() => handleIncrementGrocery(gItem.id)}
+                                  aria-label={
+                                    isOutOfStock
+                                      ? `${gItem.name} is out of stock`
+                                      : `Add ${gItem.name}`
+                                  }
+                                  title={
+                                    isOutOfStock
+                                      ? 'Out of Stock'
+                                      : limitReached
+                                        ? `Maximum ${MAX_GROCERY_ITEMS} grocery items reached`
+                                        : `Add ${gItem.name}`
+                                  }
+                                  className={`min-h-[36px] px-3 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-transform ${
+                                    isOutOfStock
+                                      ? 'border-neutral-300 bg-neutral-200/70 text-neutral-500 cursor-not-allowed'
+                                      : 'border-[#24963F] bg-white text-[#24963F] active:scale-95 disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400 disabled:cursor-not-allowed'
+                                  }`}
+                                >
+                                  + Add
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDecrementGrocery(gItem.id)}
+                                      className="w-6 h-7 flex items-center justify-center"
+                                      aria-label={
+                                        qty === 1
+                                          ? `Remove ${gItem.name}`
+                                          : `Decrease ${gItem.name}`
+                                      }
+                                    >
+                                      <Minus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
+                                      {qty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={limitReached}
+                                      onClick={() => handleIncrementGrocery(gItem.id)}
+                                      className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
+                                      aria-label={`Add one more ${gItem.name}`}
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveGrocery(gItem.id)}
+                                    aria-label={`Delete ${gItem.name} from cart`}
+                                    title="Remove item"
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveGrocery(gItem.id)}
-                              aria-label={`Delete ${gItem.name} from cart`}
-                              title="Remove item"
-                              className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    )}
 
-              {totalGroceryQty >= MAX_GROCERY_ITEMS && (
-                <p className="text-[11px] font-semibold text-[#FF5200]">
-                  Maximum {MAX_GROCERY_ITEMS} grocery items limit reached for this order.
-                </p>
-              )}
+                    {totalGroceryQty >= MAX_GROCERY_ITEMS && (
+                      <p className="text-[11px] font-semibold text-[#FF5200]">
+                        Maximum {MAX_GROCERY_ITEMS} grocery items limit reached for this order.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </section>
           )}
 

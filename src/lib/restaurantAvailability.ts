@@ -59,13 +59,7 @@ export function getRestaurantAvailability(
   restaurant: RestaurantAvailabilityInput,
   now: Date = new Date()
 ): RestaurantAvailability {
-  const hasExplicitIsOnline =
-    restaurant.is_online !== undefined && restaurant.is_online !== null;
-  const isOnline = hasExplicitIsOnline
-    ? restaurant.is_online !== false
-    : restaurant.is_open !== false;
-
-  if (!isOnline) {
+  if (restaurant.is_online !== true) {
     return {
       status: 'closed',
       isOpen: false,
@@ -126,7 +120,7 @@ export function getMsUntilNextBreakExpiry(
 ): number | null {
   let nearestMs: number | null = null;
   for (const rest of restaurants) {
-    if (rest.is_online === false) continue;
+    if (rest.is_online !== true) continue;
     const d = parseBreakUntilDate(rest.break_until);
     if (!d) continue;
     const diff = d.getTime() - nowMs;

@@ -457,7 +457,8 @@ export default function App() {
         locality: 'Bathinda',
         cuisines: [],
         image_url: firstCartItem.image || firstCartItem.image_url || '',
-        is_open: true,
+        is_open: false,
+        is_online: false,
         rating: 4.3,
         delivery_time: '25-30 mins',
         min_order: 99,
@@ -490,7 +491,7 @@ export default function App() {
         liveSelectedRestaurant.restaurant_id === item.restaurant_id)
         ? liveSelectedRestaurant
         : undefined);
-    if (itemRestaurant && !isRestaurantOpen(itemRestaurant)) return;
+    if (!itemRestaurant || !isRestaurantOpen(itemRestaurant)) return;
     if (item.is_available === false || item.in_stock === false) return;
 
     const itemCanonicalId = itemRestaurant?.id || item.restaurant_id;
@@ -526,7 +527,7 @@ export default function App() {
         liveSelectedRestaurant.restaurant_id === item.restaurant_id)
         ? liveSelectedRestaurant
         : undefined);
-    if (itemRestaurant && !isRestaurantOpen(itemRestaurant)) return;
+    if (!itemRestaurant || !isRestaurantOpen(itemRestaurant)) return;
     if (item.is_available === false || item.in_stock === false) return;
 
     if (!item.selected_portion && isCustomisablePortionItem(item)) {
@@ -547,7 +548,7 @@ export default function App() {
           liveSelectedRestaurant.restaurant_id === entry.item.restaurant_id)
           ? liveSelectedRestaurant
           : undefined);
-      if (itemRest && !isRestaurantOpen(itemRest)) return false;
+      if (!itemRest || !isRestaurantOpen(itemRest)) return false;
       if (entry.item.is_available === false || entry.item.in_stock === false) return false;
       return entry.quantity > 0;
     });

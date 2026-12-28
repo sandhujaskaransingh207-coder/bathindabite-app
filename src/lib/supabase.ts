@@ -598,10 +598,9 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
   const timeStr = String(row.delivery_time || '25-30 mins');
   const maxMinMatch = timeStr.match(/(\d+)\s*mins?/i);
   const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : 30;
-  const parsedIsOnline = parseOptionalBoolean(row.is_online);
-  const parsedIsOpenCol =
-    parseOptionalBoolean(row.is_open) ?? parseOptionalBoolean(row.is_active);
-  const isOpen = parsedIsOnline !== null ? parsedIsOnline : (parsedIsOpenCol ?? true);
+  const parsedIsOnline: boolean | null =
+    row.is_online === true ? true : row.is_online === false ? false : null;
+  const isOpen = parsedIsOnline === true;
   const openTimeStr =
     typeof row.open_time === 'string' && row.open_time.trim()
       ? row.open_time.trim()
@@ -806,9 +805,14 @@ export async function fetchGroceryItems(
 
     if (error || !data) return [];
 
-    const mapped: GroceryItem[] = data.map((row) =>
-      mapGroceryItemRow(row as Record<string, unknown>)
-    );
+    const seenIds = new Set<string>();
+    const mapped: GroceryItem[] = [];
+    for (const row of data) {
+      const item = mapGroceryItemRow(row as Record<string, unknown>);
+      if (!item.id || seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      mapped.push(item);
+    }
 
     const hasStoreScoping = mapped.some((item) => Boolean(item.grocery_store_id));
     if (!hasStoreScoping) {

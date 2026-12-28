@@ -884,7 +884,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           const restAvailability = restMeta
             ? getRestaurantAvailability(restMeta, new Date(clockTick))
             : null;
-          const isRestClosed = Boolean(restAvailability && !restAvailability.isOpen);
+          const isRestClosed = !restAvailability || !restAvailability.isOpen;
 
           const availableEntries: { item: MenuItem; quantity: number }[] = [];
           let outOfStockCount = 0;
