@@ -94,7 +94,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
-  const [valueSectionOpen, setValueSectionOpen] = useState(true);
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [offerIndex, setOfferIndex] = useState(0);
@@ -154,7 +153,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     setShowCategoryPopup(false);
     setShowInfoSheet(false);
     setOpenCategories({});
-    setValueSectionOpen(true);
     setLogoError(false);
     setOfferIndex(0);
     setFailedDishImages({});
@@ -176,10 +174,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           ? restaurant.offer_text.toUpperCase()
           : '10%–30% LOWER PRICES',
         subtitle: 'ON ALL MENU ITEMS |',
-      },
-      {
-        title: 'FREE DELIVERY ABOVE ₹99',
-        subtitle: `DIRECT FROM ${restaurant.locality.toUpperCase()} |`,
       },
       {
         title: 'NO PLATFORM MARKUPS',
@@ -239,23 +233,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
         }
         return getItemSellingPrice(a) - getItemSellingPrice(b);
       })
-      .slice(0, 6);
-  }, [baseFilteredItems]);
-
-  // 99 Store / Value Deals showcase
-  const valueDeals = useMemo(() => {
-    const budget = baseFilteredItems.filter((item) => {
-      const appPrice = getCustomerAppPrice(item);
-      const selling = getItemSellingPrice(item);
-      const hasDiscount =
-        item.discount_price != null &&
-        item.discount_price > 0 &&
-        item.discount_price < appPrice;
-      return hasDiscount || selling <= 199;
-    });
-    const source = budget.length > 0 ? budget : baseFilteredItems;
-    return [...source]
-      .sort((a, b) => getItemSellingPrice(a) - getItemSellingPrice(b))
       .slice(0, 6);
   }, [baseFilteredItems]);
 
@@ -1398,134 +1375,6 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                       </div>
                     );
                   })}
-                </div>
-              </section>
-            )}
-
-            {/* 99 Store / Value Deals Section */}
-            {valueDeals.length > 0 && (
-              <section className="px-4 pb-5 border-t-[6px] border-[#F2F3F5] pt-4">
-                <button
-                  type="button"
-                  aria-expanded={valueSectionOpen}
-                  onClick={() => {
-                    triggerHaptic(10);
-                    setValueSectionOpen((prev) => !prev);
-                  }}
-                  className="w-full flex items-start justify-between gap-3 text-left active:opacity-85 transition-opacity"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#111315] text-[#FFD600] font-display text-sm font-extrabold tracking-tight">
-                        99
-                      </span>
-                      <h2 className="font-display text-[18px] font-extrabold text-[#111111] tracking-tight">
-                        Store · Value Deals
-                      </h2>
-                    </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E0F2FE] text-[#0369A1] text-[11px] font-bold">
-                      <Check className="w-3 h-3 stroke-[3]" />
-                      Free delivery above ₹99
-                    </span>
-                  </div>
-                  <ChevronDown
-                    className={`w-5 h-5 text-[#111111] shrink-0 mt-1 transition-transform duration-200 ${
-                      valueSectionOpen ? 'rotate-180' : 'rotate-0'
-                    }`}
-                  />
-                </button>
-
-                <div
-                  className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
-                    valueSectionOpen
-                      ? 'grid-rows-[1fr] opacity-100 mt-3.5'
-                      : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none'
-                  }`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-                      {valueDeals.map((item) => {
-                        const isAvailable =
-                          item.is_available !== false && item.in_stock !== false;
-                        const canOrder = restaurantIsOpen && isAvailable;
-                        const appPrice = getCustomerAppPrice(item);
-                        const sellingPrice = getItemSellingPrice(item);
-                        const { otherMin } = getMenuItemPriceMetrics(item);
-                        const dealPhoto = (item.image_url || item.image || '').trim();
-                        const dealPhotoFailKey = `${item.id}::${dealPhoto}`;
-                        const showDealPhoto =
-                          Boolean(dealPhoto) && !failedDishImages[dealPhotoFailKey];
-                        const strikePrice =
-                          item.discount_price != null &&
-                          item.discount_price > 0 &&
-                          item.discount_price < appPrice
-                            ? appPrice
-                            : otherMin > sellingPrice
-                              ? otherMin
-                              : 0;
-
-                        return (
-                          <div
-                            key={`value-deal-${item.id}`}
-                            className="w-[172px] shrink-0 rounded-2xl border border-[#E2E4E8] bg-white overflow-hidden shadow-xs flex flex-col justify-between"
-                          >
-                            <div>
-                              <div className="relative h-[108px] w-full bg-neutral-100">
-                                {showDealPhoto ? (
-                                  <img
-                                    src={dealPhoto}
-                                    alt={item.name}
-                                    loading="lazy"
-                                    decoding="async"
-                                    referrerPolicy="no-referrer"
-                                    onError={() =>
-                                      setFailedDishImages((prev) => ({
-                                        ...prev,
-                                        [dealPhotoFailKey]: true,
-                                      }))
-                                    }
-                                    className={`w-full h-full object-cover ${
-                                      !canOrder ? 'grayscale opacity-65' : ''
-                                    }`}
-                                  />
-                                ) : (
-                                  <div
-                                    className={`w-full h-full bg-[#F2F3F5] flex items-center justify-center text-neutral-400 ${
-                                      !canOrder ? 'grayscale opacity-65' : ''
-                                    }`}
-                                  >
-                                    <Utensils className="w-7 h-7" />
-                                  </div>
-                                )}
-                                <div className="absolute top-2 left-2 bg-white rounded-[4px] p-0.5 shadow-xs">
-                                  <VegBadge isVeg={item.is_veg} size="sm" />
-                                </div>
-                              </div>
-                              <div className="p-2.5 pb-1">
-                                <h3 className="font-display text-xs font-extrabold text-[#111111] line-clamp-2 min-h-[32px] leading-snug">
-                                  {item.name}
-                                </h3>
-                              </div>
-                            </div>
-
-                            <div className="px-2.5 pb-2.5 pt-1 flex items-center justify-between gap-2">
-                              <div>
-                                {strikePrice > sellingPrice && (
-                                  <p className="text-[10px] font-medium text-neutral-400 line-through tabular-nums leading-none">
-                                    ₹{strikePrice}
-                                  </p>
-                                )}
-                                <p className="text-[13px] font-extrabold text-[#111111] tabular-nums">
-                                  ₹{sellingPrice}
-                                </p>
-                              </div>
-                              {renderAddControl(item, 'sm')}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
                 </div>
               </section>
             )}
