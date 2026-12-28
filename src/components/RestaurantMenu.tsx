@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clock,
   Flame,
   Heart,
   Mic,
@@ -20,7 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
-import { getRestaurantAvailability, isRestaurantOpen } from '../lib/restaurantAvailability';
+import {
+  getMsUntilNextBreakExpiry,
+  getRestaurantAvailability,
+} from '../lib/restaurantAvailability';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
   getCustomerAppPrice,
@@ -105,9 +109,17 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   const isSearching = searchQuery.trim().length > 0;
 
   useEffect(() => {
-    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    const id = window.setInterval(() => setClockTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const msUntilExpiry = getMsUntilNextBreakExpiry([restaurant], clockTick);
+    if (msUntilExpiry === null) return;
+    const delay = Math.min(msUntilExpiry + 250, 2_147_483_647);
+    const timer = window.setTimeout(() => setClockTick(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [restaurant, clockTick]);
 
   useEffect(() => {
     return () => {
@@ -121,7 +133,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
     () => getRestaurantAvailability(restaurant, new Date(clockTick)),
     [restaurant, clockTick]
   );
-  const restaurantIsOpen = isRestaurantOpen(restaurant, new Date(clockTick));
+  const restaurantIsOpen = availability.isOpen;
 
   const triggerClosedToast = () => {
     triggerHaptic(10);
@@ -557,7 +569,11 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           <button
             type="button"
             aria-disabled="true"
-            title="Restaurant is currently closed"
+            title={
+              availability.isOnBreak
+                ? `Restaurant is on break — back online at ${availability.formattedBreakTime}`
+                : 'Restaurant is currently closed'
+            }
             onClick={triggerClosedToast}
             className={`${
               size === 'sm'
@@ -810,8 +826,24 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
         </div>
       )}
 
-      {/* Warm Peach/Orange Closed Banner at Very Top of Restaurant Header */}
-      {!restaurantIsOpen && (
+      {/* Warm Amber On-Break Banner OR Peach/Orange Closed Banner at Top of Restaurant Header */}
+      {availability.isOnBreak && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-300 text-amber-700 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-amber-900 leading-snug tabular-nums">
+              {availability.badgeLabel}
+            </p>
+            <p className="text-[11px] font-medium text-amber-800/90 leading-snug mt-0.5">
+              This outlet is taking a short break. Ordering reopens automatically when they return.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {availability.isClosed && (
         <div className="bg-[#FFF3EB] border-b border-[#FED7AA] px-4 py-3 flex items-center gap-3.5">
           <div className="shrink-0 -mt-3">
             <svg
@@ -863,8 +895,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
             </svg>
           </div>
           <p className="text-xs font-semibold text-[#EA580C] leading-snug">
-            Uh-oh! Outlet is not accepting orders at the moment. They should be back by{' '}
-            {availability.formattedOpenTime} {availability.reopenDay}
+            Uh-oh! Outlet is currently closed and not accepting orders right now.
           </p>
         </div>
       )}
@@ -1717,8 +1748,16 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
           aria-live="polite"
           className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] max-w-[90vw] rounded-xl bg-[#111315] text-white px-4 py-2.5 shadow-xl border border-white/15 flex items-center gap-2 text-xs font-bold whitespace-nowrap animate-sheet-up"
         >
-          <span className="w-2 h-2 rounded-full bg-[#FF5200] shrink-0" />
-          <span>Restaurant is currently closed</span>
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              availability.isOnBreak ? 'bg-amber-400' : 'bg-[#FF5200]'
+            }`}
+          />
+          <span>
+            {availability.isOnBreak
+              ? `Restaurant is on break — back online at ${availability.formattedBreakTime}`
+              : 'Restaurant is currently closed'}
+          </span>
         </div>
       )}
     </div>

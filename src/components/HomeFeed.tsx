@@ -23,6 +23,7 @@ import {
 } from '../lib/categoryMatch';
 import { triggerHaptic } from '../lib/haptics';
 import {
+  getMsUntilNextBreakExpiry,
   getRestaurantAvailability,
   isRestaurantOpen,
 } from '../lib/restaurantAvailability';
@@ -96,9 +97,17 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   });
 
   useEffect(() => {
-    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    const id = window.setInterval(() => setClockTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const msUntilExpiry = getMsUntilNextBreakExpiry(restaurants, clockTick);
+    if (msUntilExpiry === null) return;
+    const delay = Math.min(msUntilExpiry + 250, 2_147_483_647);
+    const timer = window.setTimeout(() => setClockTick(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [restaurants, clockTick]);
 
   const restaurantsSectionRef = useRef<HTMLElement | null>(null);
   const categoryReqSeqRef = useRef(0);
@@ -409,9 +418,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       const rest = findLiveRestaurant(item.restaurant_id, fallbackRestaurantName);
       const restaurantName = rest?.name || item.restaurant_name || fallbackRestaurantName;
       const isOutOfStock = item.is_available === false || item.in_stock === false;
-      const isRestaurantClosed = Boolean(
-        rest && !isRestaurantOpen(rest, new Date(clockTick))
-      );
+      const restAvailability = rest
+        ? getRestaurantAvailability(rest, new Date(clockTick))
+        : null;
+      const isRestaurantUnavailable = Boolean(restAvailability && !restAvailability.isOpen);
+      const isRestaurantOnBreak = Boolean(restAvailability?.isOnBreak);
       const appPrice = getCustomerAppPrice(item);
       const sellingPrice = getItemSellingPrice(item);
 
@@ -432,7 +443,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         restaurant: rest,
         restaurantName,
         isOutOfStock,
-        isRestaurantClosed,
+        isRestaurantClosed: isRestaurantUnavailable,
+        isRestaurantOnBreak,
+        restaurantStatusLabel: isRestaurantOnBreak ? 'On break' : 'Closed',
         sellingPrice,
         comparePrice,
       };
@@ -689,7 +702,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                         disabled
                         className="px-2.5 py-1.5 rounded-xl bg-neutral-100 border border-neutral-200 text-neutral-400 text-[11px] font-bold cursor-not-allowed shrink-0"
                       >
-                        {card.isOutOfStock ? 'Out of stock' : 'Closed'}
+                        {card.isOutOfStock ? 'Out of stock' : card.restaurantStatusLabel}
                       </button>
                     ) : qty > 0 ? (
                       <div className="inline-flex items-center rounded-xl border border-[#1BA672]/40 bg-[#1BA672]/5 overflow-hidden shrink-0">
@@ -785,8 +798,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           <div className="flex gap-3.5 overflow-x-auto no-scrollbar px-4 snap-x snap-mandatory">
             {comparisonCards.map(({ restaurant, lowestPrice, signatureDish, percentLower }) => {
               const nowDate = new Date(clockTick);
-              const isClosed = !isRestaurantOpen(restaurant, nowDate);
               const availability = getRestaurantAvailability(restaurant, nowDate);
+              const { isClosed, isOnBreak } = availability;
+              const imgStateClass = isClosed
+                ? 'grayscale'
+                : isOnBreak
+                  ? 'opacity-80 brightness-[0.9]'
+                  : '';
               return (
                 <button
                   key={`cmp-${restaurant.id}`}
@@ -803,15 +821,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
-                          className={`w-full h-full object-cover ${
-                            isClosed ? 'grayscale' : ''
-                          }`}
+                          className={`w-full h-full object-cover transition-all ${imgStateClass}`}
                         />
                       ) : (
                         <div
-                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
-                            isClosed ? 'grayscale' : ''
-                          }`}
+                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 transition-all ${imgStateClass}`}
                         >
                           <Utensils className="w-8 h-8" />
                         </div>
@@ -820,13 +834,20 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                         className={`absolute inset-0 ${
                           isClosed
                             ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
-                            : 'bg-gradient-to-t from-black/85 via-black/25 to-transparent'
+                            : isOnBreak
+                              ? 'bg-gradient-to-t from-black/80 via-black/30 to-transparent'
+                              : 'bg-gradient-to-t from-black/85 via-black/25 to-transparent'
                         }`}
                       />
                       <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
                         {isClosed ? (
                           <span className="text-xs font-black tracking-wider text-white uppercase drop-shadow-sm">
                             CURRENTLY CLOSED
+                          </span>
+                        ) : isOnBreak ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50/95 border border-amber-300/90 px-2 py-1 text-[11px] font-extrabold text-amber-900 shadow-sm tabular-nums">
+                            <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>{availability.badgeLabel}</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-1 text-xs font-black tracking-tight text-white tabular-nums">
@@ -849,8 +870,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
 
                       <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
                         {isClosed ? (
-                          <span className="font-semibold text-[#FF5200] truncate">
-                            {availability.opensAtLabel}
+                          <span className="font-semibold text-neutral-500 truncate">
+                            Closed
+                          </span>
+                        ) : isOnBreak ? (
+                          <span className="font-semibold text-amber-700 truncate tabular-nums">
+                            {availability.badgeLabel}
                           </span>
                         ) : (
                           <>
@@ -973,9 +998,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   const catDishFailKey = `cat::${dish.id}::${dishImage}`;
                   const showCatDishImg = Boolean(dishImage) && !failedImageKeys[catDishFailKey];
                   const qty = getCartQty(dish.id);
-                  const isClosed = dishRestaurant
-                    ? !isRestaurantOpen(dishRestaurant, new Date(clockTick))
-                    : false;
+                  const dishRestAvailability = dishRestaurant
+                    ? getRestaurantAvailability(dishRestaurant, new Date(clockTick))
+                    : null;
+                  const isRestUnavailable = Boolean(
+                    dishRestAvailability && !dishRestAvailability.isOpen
+                  );
+                  const isRestOnBreak = Boolean(dishRestAvailability?.isOnBreak);
                   const isUnavailable = dish.is_available === false || !dish.in_stock;
 
                   const targetRestaurant: Restaurant = dishRestaurant || {
@@ -1063,9 +1092,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           )}
                         </div>
 
-                        {isUnavailable || isClosed ? (
+                        {isUnavailable || isRestUnavailable ? (
                           <span className="text-[11px] font-semibold text-neutral-400">
-                            {isClosed ? 'Closed' : 'Sold Out'}
+                            {isRestUnavailable
+                              ? isRestOnBreak
+                                ? 'On break'
+                                : 'Closed'
+                              : 'Sold Out'}
                           </span>
                         ) : (
                           <div className="flex flex-col items-center">
@@ -1174,7 +1207,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               {fallbackAllRestaurants.map((rest) => {
                 const nowDate = new Date(clockTick);
                 const availability = getRestaurantAvailability(rest, nowDate);
-                const isClosed = !isRestaurantOpen(rest, nowDate);
+                const { isClosed, isOnBreak } = availability;
+                const imgStateClass = isClosed
+                  ? 'grayscale'
+                  : isOnBreak
+                    ? 'opacity-80 brightness-[0.9]'
+                    : '';
                 return (
                   <button
                     key={`fallback-${rest.id}`}
@@ -1190,15 +1228,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
-                          className={`w-full h-full object-cover ${
-                            isClosed ? 'grayscale' : ''
-                          }`}
+                          className={`w-full h-full object-cover transition-all ${imgStateClass}`}
                         />
                       ) : (
                         <div
-                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
-                            isClosed ? 'grayscale' : ''
-                          }`}
+                          className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 transition-all ${imgStateClass}`}
                         >
                           <Utensils className="w-10 h-10" />
                         </div>
@@ -1207,7 +1241,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                         className={`absolute inset-0 ${
                           isClosed
                             ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
-                            : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
+                            : isOnBreak
+                              ? 'bg-gradient-to-t from-black/80 via-black/30 to-transparent'
+                              : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
                         }`}
                       />
 
@@ -1222,9 +1258,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           </span>
                         )}
                         {isClosed ? (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
-                            <Clock className="w-3 h-3 text-[#FF5200] shrink-0" />
-                            <span>{availability.opensAtLabel}</span>
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-neutral-600 px-2.5 py-1 text-[11px] font-bold shadow-sm shrink-0">
+                            <span>Closed</span>
+                          </span>
+                        ) : isOnBreak ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50/95 border border-amber-300/90 text-amber-900 px-2.5 py-1 text-[11px] font-extrabold tabular-nums shadow-sm shrink-0">
+                            <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>{availability.badgeLabel}</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
@@ -1293,7 +1333,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             {filteredRestaurants.map((rest) => {
               const nowDate = new Date(clockTick);
               const availability = getRestaurantAvailability(rest, nowDate);
-              const isClosed = !isRestaurantOpen(rest, nowDate);
+              const { isClosed, isOnBreak } = availability;
+              const imgStateClass = isClosed
+                ? 'grayscale'
+                : isOnBreak
+                  ? 'opacity-80 brightness-[0.9]'
+                  : '';
               return (
                 <button
                   key={rest.id}
@@ -1310,15 +1355,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                         loading="lazy"
                         decoding="async"
                         referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover ${
-                          isClosed ? 'grayscale' : ''
-                        }`}
+                        className={`w-full h-full object-cover transition-all ${imgStateClass}`}
                       />
                     ) : (
                       <div
-                        className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 ${
-                          isClosed ? 'grayscale' : ''
-                        }`}
+                        className={`w-full h-full bg-gradient-to-br from-neutral-200 to-neutral-300 flex items-center justify-center text-neutral-400 transition-all ${imgStateClass}`}
                       >
                         <Utensils className="w-10 h-10" />
                       </div>
@@ -1327,7 +1368,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       className={`absolute inset-0 ${
                         isClosed
                           ? 'bg-gradient-to-t from-black/90 via-black/40 to-transparent'
-                          : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
+                          : isOnBreak
+                            ? 'bg-gradient-to-t from-black/80 via-black/30 to-transparent'
+                            : 'bg-gradient-to-t from-black/80 via-black/20 to-transparent'
                       }`}
                     />
 
@@ -1342,9 +1385,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                         </span>
                       )}
                       {isClosed ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">
-                          <Clock className="w-3 h-3 text-[#FF5200] shrink-0" />
-                          <span>{availability.opensAtLabel}</span>
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-neutral-600 px-2.5 py-1 text-[11px] font-bold shadow-sm shrink-0">
+                          <span>Closed</span>
+                        </span>
+                      ) : isOnBreak ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50/95 border border-amber-300/90 text-amber-900 px-2.5 py-1 text-[11px] font-extrabold tabular-nums shadow-sm shrink-0">
+                          <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>{availability.badgeLabel}</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 text-[#1C1C1C] px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm shrink-0">

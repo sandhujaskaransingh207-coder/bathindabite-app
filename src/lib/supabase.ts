@@ -610,6 +610,10 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
     typeof row.close_time === 'string' && row.close_time.trim()
       ? row.close_time.trim()
       : null;
+  const breakUntilStr =
+    row.break_until !== undefined && row.break_until !== null && String(row.break_until).trim()
+      ? String(row.break_until).trim()
+      : null;
   const isPureVeg =
     row.is_pure_veg !== undefined && row.is_pure_veg !== null
       ? parseOptionalBoolean(row.is_pure_veg) === true
@@ -678,6 +682,7 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
     offer_text: offerTextStr || null,
     is_open: isOpen,
     is_online: parsedIsOnline,
+    break_until: breakUntilStr,
     open_time: openTimeStr,
     close_time: closeTimeStr,
     rating: Number(row.rating) || 4.2,

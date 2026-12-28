@@ -20,7 +20,10 @@ import {
   saveLocation,
 } from './lib/location';
 import { triggerHaptic } from './lib/haptics';
-import { isRestaurantOpen } from './lib/restaurantAvailability';
+import {
+  getMsUntilNextBreakExpiry,
+  isRestaurantOpen,
+} from './lib/restaurantAvailability';
 import {
   createOrder,
   fetchCustomerProfile,
@@ -228,6 +231,17 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, []);
+
+  // Automatically re-sort restaurants right when the earliest break_until expires
+  useEffect(() => {
+    const msUntilExpiry = getMsUntilNextBreakExpiry(restaurants);
+    if (msUntilExpiry === null) return;
+    const delay = Math.min(msUntilExpiry + 250, 2_147_483_647);
+    const timer = window.setTimeout(() => {
+      setRestaurants((prev) => sortRestaurants([...prev]));
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [restaurants]);
 
   const loadMenuForRestaurant = useCallback((rest: Restaurant, forceRefresh = false) => {
     const hasCached = Boolean(menuCacheRef.current[rest.id]?.length);
@@ -834,7 +848,6 @@ export default function App() {
                 onUpdateSession={setSession}
                 onOpenLocationSheet={openLocationSheet}
                 onLogout={handleLogout}
-                onSwitchPortal={switchPortal}
               />
             )}
 

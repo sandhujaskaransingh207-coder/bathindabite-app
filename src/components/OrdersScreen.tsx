@@ -15,7 +15,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
-import { isRestaurantOpen } from '../lib/restaurantAvailability';
+import {
+  getMsUntilNextBreakExpiry,
+  getRestaurantAvailability,
+} from '../lib/restaurantAvailability';
 import {
   BATHINDA_CENTER,
   calculateHaversineKm,
@@ -219,7 +222,21 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     Record<string, { latitude: number; longitude: number }>
   >({});
   const [liveMenuItemsMap, setLiveMenuItemsMap] = useState<Record<string, MenuItem>>({});
+  const [clockTick, setClockTick] = useState(() => Date.now());
   const lastAutoOpenedConfirmedId = useRef<string | null>(confirmedOrder?.id || null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const msUntilExpiry = getMsUntilNextBreakExpiry(restaurants, clockTick);
+    if (msUntilExpiry === null) return;
+    const delay = Math.min(msUntilExpiry + 250, 2_147_483_647);
+    const timer = window.setTimeout(() => setClockTick(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [restaurants, clockTick]);
 
   useEffect(() => {
     if (confirmedOrder?.id && confirmedOrder.id !== lastAutoOpenedConfirmedId.current) {
@@ -864,7 +881,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
         {/* 1-Tap Reorder Button on Past Orders */}
         {!isActiveCard && order.items_json.length > 0 && onReorderItems && (() => {
           const restMeta = restaurantLookup.get(order.restaurant_id);
-          const isRestClosed = Boolean(restMeta && !isRestaurantOpen(restMeta));
+          const restAvailability = restMeta
+            ? getRestaurantAvailability(restMeta, new Date(clockTick))
+            : null;
+          const isRestClosed = Boolean(restAvailability && !restAvailability.isOpen);
 
           const availableEntries: { item: MenuItem; quantity: number }[] = [];
           let outOfStockCount = 0;
@@ -930,7 +950,11 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               >
                 <RotateCcw className="w-4 h-4" />
                 {isRestClosed ? (
-                  <span>Restaurant Closed</span>
+                  <span className="tabular-nums">
+                    {restAvailability?.isOnBreak && restAvailability.badgeLabel
+                      ? restAvailability.badgeLabel
+                      : 'Restaurant Closed'}
+                  </span>
                 ) : allUnavailable ? (
                   <span>Out of stock</span>
                 ) : (

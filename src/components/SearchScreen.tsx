@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Minus, Plus, ReceiptText, Search, Star, Utensils, X } from 'lucide-react';
+import { ChevronRight, Clock, Minus, Plus, ReceiptText, Search, Star, Utensils, X } from 'lucide-react';
 import { triggerHaptic } from '../lib/haptics';
-import { getRestaurantAvailability, isRestaurantOpen } from '../lib/restaurantAvailability';
+import {
+  getMsUntilNextBreakExpiry,
+  getRestaurantAvailability,
+} from '../lib/restaurantAvailability';
 import { searchLiveMenuItems } from '../lib/supabase';
 import { CartItem, MenuItem, Restaurant } from '../types';
 import {
@@ -51,9 +54,17 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    const id = window.setInterval(() => setClockTick(Date.now()), 30_000);
+    const id = window.setInterval(() => setClockTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const msUntilExpiry = getMsUntilNextBreakExpiry(restaurants, clockTick);
+    if (msUntilExpiry === null) return;
+    const delay = Math.min(msUntilExpiry + 250, 2_147_483_647);
+    const timer = window.setTimeout(() => setClockTick(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [restaurants, clockTick]);
 
   const restaurantMap = useMemo(() => {
     const map = new Map<string, Restaurant>();
@@ -220,9 +231,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                 <div className="space-y-2.5">
                   {matchedRestaurants.map((rest) => {
                     const nowDate = new Date(clockTick);
-                    const open = isRestaurantOpen(rest, nowDate);
                     const availability = getRestaurantAvailability(rest, nowDate);
-                    const isClosed = !open;
+                    const { isClosed, isOnBreak } = availability;
+                    const imgStateClass = isClosed
+                      ? 'grayscale'
+                      : isOnBreak
+                        ? 'opacity-80 brightness-[0.9]'
+                        : '';
 
                     return (
                       <button
@@ -246,15 +261,11 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                                   [`rest::${rest.id}::${rest.image_url}`]: true,
                                 }))
                               }
-                              className={`w-full h-full object-cover ${
-                                isClosed ? 'grayscale' : ''
-                              }`}
+                              className={`w-full h-full object-cover transition-all ${imgStateClass}`}
                             />
                           ) : (
                             <div
-                              className={`w-full h-full bg-gradient-to-br from-orange-50 to-amber-100/70 flex items-center justify-center ${
-                                isClosed ? 'grayscale' : ''
-                              }`}
+                              className={`w-full h-full bg-gradient-to-br from-orange-50 to-amber-100/70 flex items-center justify-center transition-all ${imgStateClass}`}
                             >
                               <Utensils className="w-6 h-6 text-[#FF4500]/50" />
                             </div>
@@ -264,6 +275,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-end justify-center p-1.5">
                               <span className="text-[9px] font-black leading-tight tracking-wider text-white uppercase text-center drop-shadow-xs">
                                 CURRENTLY CLOSED
+                              </span>
+                            </div>
+                          )}
+                          {isOnBreak && (
+                            <div className="absolute inset-0 bg-gradient-to-t from-amber-950/75 via-transparent to-transparent flex items-end justify-center p-1">
+                              <span className="text-[8.5px] font-extrabold leading-tight text-amber-50 uppercase tracking-wide text-center">
+                                ON BREAK
                               </span>
                             </div>
                           )}
@@ -284,8 +302,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                               {rest.locality}
                             </span>
                             {isClosed ? (
-                              <span className="text-[11px] font-semibold text-[#FF5200] text-right shrink-0">
-                                {availability.opensAtLabel}
+                              <span className="text-[11px] font-semibold text-neutral-500 text-right shrink-0">
+                                Closed
+                              </span>
+                            ) : isOnBreak ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 shrink-0 tabular-nums">
+                                <Clock className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                                <span>{availability.badgeLabel}</span>
                               </span>
                             ) : (
                               <span className="text-xs font-medium text-neutral-500 shrink-0 tabular-nums">
@@ -339,9 +362,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                     const rest = findLiveRestaurant(dish.restaurant_id, dish.restaurant_name);
                     const restaurantLabel = rest?.name || dish.restaurant_name || 'Bathinda Kitchen';
                     const qty = getQty(dish.id);
-                    const isClosed = rest
-                      ? !isRestaurantOpen(rest, new Date(clockTick))
-                      : false;
+                    const restAvailability = rest
+                      ? getRestaurantAvailability(rest, new Date(clockTick))
+                      : null;
+                    const isRestUnavailable = Boolean(
+                      restAvailability && !restAvailability.isOpen
+                    );
+                    const isRestOnBreak = Boolean(restAvailability?.isOnBreak);
                     const sellingPrice = getItemSellingPrice(dish);
                     const { otherMin } = getMenuItemPriceMetrics(dish);
                     const dishImage = (dish.image_url || dish.image || '').trim();
@@ -403,9 +430,13 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
                             </div>
                           )}
 
-                          {dish.is_available === false || !dish.in_stock || isClosed ? (
+                          {dish.is_available === false || !dish.in_stock || isRestUnavailable ? (
                             <span className="text-[11px] font-semibold text-neutral-400">
-                              {isClosed ? 'Closed' : 'Sold Out'}
+                              {isRestUnavailable
+                                ? isRestOnBreak
+                                  ? 'On break'
+                                  : 'Closed'
+                                : 'Sold Out'}
                             </span>
                           ) : (
                             <div className="flex flex-col items-center">

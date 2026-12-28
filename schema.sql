@@ -24,6 +24,7 @@ create table if not exists public.restaurants (
   image_url text not null,
   is_open boolean not null default true,
   is_online boolean not null default true,
+  break_until timestamptz,
   open_time text,
   close_time text,
   rating numeric(2,1) not null default 4.2,
@@ -169,6 +170,7 @@ alter table public.orders add column if not exists doorstep_payment_method text 
 alter table public.orders add column if not exists is_doorstep_paid boolean not null default false;
 alter table public.orders add column if not exists rider_payout numeric(10,2);
 alter table public.restaurants add column if not exists is_online boolean not null default true;
+alter table public.restaurants add column if not exists break_until timestamptz;
 alter table public.restaurants add column if not exists open_time text;
 alter table public.restaurants add column if not exists close_time text;
 alter table public.orders add column if not exists delivery_lat double precision;
