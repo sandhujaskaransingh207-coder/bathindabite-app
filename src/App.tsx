@@ -211,7 +211,7 @@ export default function App() {
         });
         setLoadingRestaurants(false);
       }
-    });
+    }, syncRestaurants);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -457,8 +457,8 @@ export default function App() {
         locality: 'Bathinda',
         cuisines: [],
         image_url: firstCartItem.image || firstCartItem.image_url || '',
-        is_open: false,
         is_online: false,
+        break_until: null,
         rating: 4.3,
         delivery_time: '25-30 mins',
         min_order: 99,
@@ -771,6 +771,7 @@ export default function App() {
                 }}
                 onAddItem={handleAddItem}
                 onDecrementItem={handleDecrementItem}
+                customerName={session.is_logged_in === false ? null : session.name}
               />
             ) : activeTab === 'home' ? (
               <HomeFeed

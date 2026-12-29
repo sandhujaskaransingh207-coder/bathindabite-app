@@ -14,7 +14,7 @@ export interface RestaurantAvailability {
 
 export type RestaurantAvailabilityInput = Pick<
   Restaurant,
-  'is_open' | 'is_online' | 'break_until'
+  'is_online' | 'break_until'
 >;
 
 export function parseBreakUntilDate(rawBreakUntil?: string | null): Date | null {
@@ -59,40 +59,43 @@ export function getRestaurantAvailability(
   restaurant: RestaurantAvailabilityInput,
   now: Date = new Date()
 ): RestaurantAvailability {
-  if (restaurant.is_online !== true) {
+  const hasNoBreak =
+    restaurant.break_until === null || restaurant.break_until === undefined;
+  const breakUntilDate = hasNoBreak
+    ? null
+    : parseBreakUntilDate(restaurant.break_until);
+  const isOpen =
+    restaurant.is_online === true &&
+    (hasNoBreak ||
+      (breakUntilDate !== null && breakUntilDate.getTime() <= now.getTime()));
+
+  if (isOpen) {
     return {
-      status: 'closed',
-      isOpen: false,
+      status: 'open',
+      isOpen: true,
       isOnBreak: false,
-      isClosed: true,
+      isClosed: false,
       breakUntilDate: null,
       formattedBreakTime: null,
-      badgeLabel: 'CURRENTLY CLOSED',
+      badgeLabel: null,
     };
   }
 
-  const breakUntilDate = parseBreakUntilDate(restaurant.break_until);
-  if (breakUntilDate && breakUntilDate.getTime() > now.getTime()) {
-    const formattedBreakTime = formatBreakUntilTime(breakUntilDate);
-    return {
-      status: 'on_break',
-      isOpen: false,
-      isOnBreak: true,
-      isClosed: false,
-      breakUntilDate,
-      formattedBreakTime,
-      badgeLabel: `Back online at ${formattedBreakTime}`,
-    };
-  }
+  const futureBreakDate =
+    breakUntilDate && breakUntilDate.getTime() > now.getTime()
+      ? breakUntilDate
+      : null;
 
   return {
-    status: 'open',
-    isOpen: true,
+    status: 'closed',
+    isOpen: false,
     isOnBreak: false,
-    isClosed: false,
-    breakUntilDate: null,
-    formattedBreakTime: null,
-    badgeLabel: null,
+    isClosed: true,
+    breakUntilDate: futureBreakDate,
+    formattedBreakTime: futureBreakDate
+      ? formatBreakUntilTime(futureBreakDate)
+      : null,
+    badgeLabel: 'CURRENTLY CLOSED',
   };
 }
 

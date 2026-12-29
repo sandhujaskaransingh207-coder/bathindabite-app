@@ -47,6 +47,7 @@ interface RestaurantMenuProps {
   onBack: () => void;
   onAddItem: (item: MenuItem) => void;
   onDecrementItem: (itemId: string) => void;
+  customerName?: string | null;
 }
 
 const RECOMMENDED_SECTION_TITLE = '⭐ Recommended & Bestsellers';
@@ -71,6 +72,19 @@ function getInitials(name: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
+function getDisplayCategoryTitle(
+  rawTitle: string,
+  customerName?: string | null
+): string {
+  if (rawTitle.trim().toLowerCase() === 'value combos') {
+    const cleanName = String(customerName || '').trim();
+    const lower = cleanName.toLowerCase();
+    const isGuestOrDefault = !cleanName || lower === 'bathinda foodie' || lower === 'guest';
+    return isGuestOrDefault ? 'Combos for You' : `Combos for ${cleanName}`;
+  }
+  return rawTitle;
+}
+
 export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   restaurant,
   items,
@@ -83,6 +97,7 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
   onBack,
   onAddItem,
   onDecrementItem,
+  customerName,
 }) => {
   const [dietFilter, setDietFilter] = useState<'all' | 'veg' | 'nonveg'>('all');
   const [pureVegFilter, setPureVegFilter] = useState(false);
@@ -1418,7 +1433,9 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                       className="w-full min-h-[36px] flex items-center justify-between gap-3 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5200]/40 rounded-lg active:opacity-80 transition-opacity"
                     >
                       <h2 className="font-display text-[17px] font-extrabold text-[#111111] flex items-center gap-1.5 min-w-0">
-                        <span className="truncate">{section.title}</span>
+                        <span className="truncate">
+                          {getDisplayCategoryTitle(section.title, customerName)}
+                        </span>
                         <span className="font-bold text-[#111111] tabular-nums shrink-0">
                           ({section.items.length})
                         </span>
@@ -1513,7 +1530,9 @@ export const RestaurantMenu: React.FC<RestaurantMenuProps> = ({
                   onClick={() => scrollToCategory(sec.title)}
                   className="w-full min-h-[42px] px-2 rounded-xl flex items-center justify-between text-left hover:bg-white/10 transition-colors"
                 >
-                  <span className="text-sm font-medium truncate pr-2">{sec.title}</span>
+                  <span className="text-sm font-medium truncate pr-2">
+                    {getDisplayCategoryTitle(sec.title, customerName)}
+                  </span>
                   <span className="text-xs font-bold text-neutral-400 tabular-nums shrink-0">
                     {sec.items.length}
                   </span>

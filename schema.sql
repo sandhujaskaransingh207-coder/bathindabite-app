@@ -35,6 +35,7 @@ create table if not exists public.restaurants (
   latitude double precision,
   longitude double precision,
   paired_grocery_store_id text,
+  linked_grocery_store_id text,
   created_at timestamptz not null default now()
 );
 
@@ -93,6 +94,7 @@ create table if not exists public.orders (
   delivery_gst_amount numeric(10,2) not null default 0,
   total_gst_amount numeric(10,2) not null default 0,
   delivery_tip integer not null default 0,
+  has_grocery boolean not null default false,
   grocery_store_id text,
   grocery_items jsonb not null default '[]'::jsonb,
   grocery_total numeric(10,2) not null default 0,
@@ -175,6 +177,8 @@ alter table public.restaurants add column if not exists is_online boolean not nu
 alter table public.restaurants add column if not exists break_until timestamptz;
 alter table public.restaurants add column if not exists open_time text;
 alter table public.restaurants add column if not exists close_time text;
+alter table public.restaurants add column if not exists linked_grocery_store_id text;
+alter table public.orders add column if not exists has_grocery boolean not null default false;
 alter table public.orders add column if not exists delivery_lat double precision;
 alter table public.orders add column if not exists delivery_lng double precision;
 alter table public.orders alter column item_total type numeric(10,2);

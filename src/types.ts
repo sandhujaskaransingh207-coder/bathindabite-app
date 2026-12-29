@@ -51,11 +51,8 @@ export interface Restaurant {
   tags?: string[];
   description?: string;
   image_url: string;
-  is_open: boolean;
   is_online?: boolean | null;
   break_until?: string | null;
-  open_time?: string | null;
-  close_time?: string | null;
   rating: number;
   rating_count?: string | number | null;
   delivery_time: string;
@@ -68,6 +65,7 @@ export interface Restaurant {
   latitude?: number | null;
   longitude?: number | null;
   paired_grocery_store_id?: string | null;
+  linked_grocery_store_id?: string | null;
 }
 
 export interface GroceryItem {
@@ -162,6 +160,7 @@ export interface Order {
   delivery_gst_amount?: number;
   total_gst_amount?: number;
   delivery_tip?: number;
+  has_grocery?: boolean;
   grocery_store_id?: string | null;
   grocery_items?: OrderGroceryItem[];
   grocery_total?: number;

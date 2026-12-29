@@ -44,6 +44,7 @@ import {
 import { triggerHaptic } from '../lib/haptics';
 import {
   createOrder,
+  fetchActiveGroceryStoreByZone,
   fetchAppSettings,
   fetchGroceryItems,
   generatePickupPin,
@@ -362,6 +363,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [isPlacingOrder, setIsPlacingOrder] = useState<boolean>(false);
   const [errorInfo, setErrorInfo] = useState<{ message: string; details?: string } | null>(null);
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
+  const [resolvedGroceryStoreId, setResolvedGroceryStoreId] = useState<string | null>(null);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
   const [isGroceriesExpanded, setIsGroceriesExpanded] = useState<boolean>(false);
@@ -482,8 +484,81 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
     }
   }, [restaurant?.id]);
 
+  const customerLocationContext = useMemo(
+    () =>
+      [
+        locality,
+        location?.locality,
+        location?.full_address,
+        houseLandmark,
+        streetAddress,
+        session.locality,
+        session.saved_address,
+      ]
+        .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+        .join(' '),
+    [
+      locality,
+      location?.locality,
+      location?.full_address,
+      houseLandmark,
+      streetAddress,
+      session.locality,
+      session.saved_address,
+    ]
+  );
+
   useEffect(() => {
-    const storeId = restaurant?.paired_grocery_store_id || null;
+    if (!isOpen || !restaurant) {
+      return;
+    }
+
+    // Priority 1: Restaurant-linked grocery store (works for any customer in Bathinda)
+    const linkedStoreId =
+      typeof restaurant.linked_grocery_store_id === 'string' &&
+      restaurant.linked_grocery_store_id.trim()
+        ? restaurant.linked_grocery_store_id.trim()
+        : null;
+
+    if (linkedStoreId) {
+      setResolvedGroceryStoreId(linkedStoreId);
+      return;
+    }
+
+    // Priority 2: Customer delivery zone (Dabwali Road Corridor)
+    const inDabwaliCorridor =
+      /\bganpati\s+enclave\b/i.test(customerLocationContext) ||
+      /\bsushant\s+city\b/i.test(customerLocationContext) ||
+      /\baiims(\s+hospital)?\b/i.test(customerLocationContext) ||
+      /\bdabwali\s+(road|rd)\b/i.test(customerLocationContext);
+
+    if (!inDabwaliCorridor) {
+      setResolvedGroceryStoreId(null);
+      return;
+    }
+
+    let cancelled = false;
+    void fetchActiveGroceryStoreByZone('dabwali_road').then((zoneStoreId) => {
+      if (cancelled) return;
+      setResolvedGroceryStoreId(zoneStoreId);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, restaurant?.id, restaurant?.linked_grocery_store_id, customerLocationContext]);
+
+  const lastGroceryStoreIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastGroceryStoreIdRef.current !== resolvedGroceryStoreId) {
+      lastGroceryStoreIdRef.current = resolvedGroceryStoreId;
+      setGroceryItems([]);
+      setGroceryQuantities({});
+    }
+  }, [resolvedGroceryStoreId]);
+
+  useEffect(() => {
+    const storeId = resolvedGroceryStoreId;
     if (!isOpen || !storeId) {
       if (!storeId) {
         setGroceryItems([]);
@@ -592,7 +667,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(pollInterval);
     };
-  }, [isOpen, restaurant?.paired_grocery_store_id]);
+  }, [isOpen, resolvedGroceryStoreId]);
 
   useEffect(() => {
     setOptimisticQtyOverrides({});
@@ -732,13 +807,15 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const totalCartItems = effectiveCart.reduce((sum, c) => sum + c.quantity, 0);
 
   const uniqueGroceryItems = deduplicateGroceryItems(groceryItems);
-  const selectedGroceryEntries: SelectedGroceryEntry[] = uniqueGroceryItems
-    .filter((item) => item.in_stock !== false)
-    .map((item) => ({
-      item,
-      qty: Math.max(0, Math.floor(groceryQuantities[item.id] || 0)),
-    }))
-    .filter((entry) => entry.qty > 0);
+  const selectedGroceryEntries: SelectedGroceryEntry[] = resolvedGroceryStoreId
+    ? uniqueGroceryItems
+        .filter((item) => item.in_stock !== false)
+        .map((item) => ({
+          item,
+          qty: Math.max(0, Math.floor(groceryQuantities[item.id] || 0)),
+        }))
+        .filter((entry) => entry.qty > 0)
+    : [];
 
   const bill = computeCheckoutBill({
     foodCart: effectiveCart,
@@ -1158,20 +1235,18 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         };
       });
       const hasFoodItems = normalizedCartItems.length > 0;
-      const hasGroceryAddon = selectedGroceryEntries.length > 0;
-      const groceryOrderItems = selectedGroceryEntries.map(({ item, qty }) => ({
-        name: item.name,
-        qty,
-        price: item.price,
-      }));
-      const groceryStoreId = hasGroceryAddon
-        ? selectedGroceryEntries.find((entry) => entry.item.grocery_store_id)?.item
-            .grocery_store_id ||
-          restaurant.paired_grocery_store_id ||
-          null
-        : null;
+      const hasGroceryAddon =
+        Boolean(resolvedGroceryStoreId) && selectedGroceryEntries.length > 0;
+      const groceryOrderItems = hasGroceryAddon
+        ? selectedGroceryEntries.map(({ item, qty }) => ({
+            name: item.name,
+            qty,
+            price: item.price,
+          }))
+        : [];
+      const groceryStoreId = hasGroceryAddon ? resolvedGroceryStoreId : null;
       const foodStatus = hasFoodItems ? 'pending' : null;
-      const groceryStatus = hasGroceryAddon ? 'pending' : null;
+      const groceryStatus = hasGroceryAddon ? 'waiting_for_food' : null;
 
       const finalBill = computeCheckoutBill({
         foodCart: effectiveCart,
@@ -1209,6 +1284,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
         platform_gst: finalBill.platformGst,
         total_gst: finalBill.totalGst,
         delivery_tip: finalBill.deliveryTip,
+        has_grocery: hasGroceryAddon,
         grocery_store_id: groceryStoreId,
         grocery_items: groceryOrderItems,
         grocery_total: finalBill.grocerySubtotal,
@@ -1349,7 +1425,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           </div>
 
           {/* Daily Essentials Grocery Add-On (Collapsible Dropdown, Closed by Default) */}
-          {Boolean(restaurant.paired_grocery_store_id) && (
+          {Boolean(resolvedGroceryStoreId) && (
             <section
               aria-label="Daily Essentials Grocery Add-On"
               className="rounded-2xl bg-white shadow-xs border border-[#24963F]/20 overflow-hidden"

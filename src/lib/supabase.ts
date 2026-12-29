@@ -600,15 +600,6 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
   const maxMin = maxMinMatch ? parseInt(maxMinMatch[1], 10) : 30;
   const parsedIsOnline: boolean | null =
     row.is_online === true ? true : row.is_online === false ? false : null;
-  const isOpen = parsedIsOnline === true;
-  const openTimeStr =
-    typeof row.open_time === 'string' && row.open_time.trim()
-      ? row.open_time.trim()
-      : null;
-  const closeTimeStr =
-    typeof row.close_time === 'string' && row.close_time.trim()
-      ? row.close_time.trim()
-      : null;
   const breakUntilStr =
     row.break_until !== undefined && row.break_until !== null && String(row.break_until).trim()
       ? String(row.break_until).trim()
@@ -679,11 +670,8 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
     image_url: rawImage,
     logo_url: rawLogo || null,
     offer_text: offerTextStr || null,
-    is_open: isOpen,
     is_online: parsedIsOnline,
     break_until: breakUntilStr,
-    open_time: openTimeStr,
-    close_time: closeTimeStr,
     rating: Number(row.rating) || 4.2,
     rating_count: ratingCountVal,
     delivery_time: timeStr,
@@ -702,6 +690,11 @@ export function mapRestaurantRow(row: Record<string, unknown>): Restaurant {
     paired_grocery_store_id: row.paired_grocery_store_id
       ? String(row.paired_grocery_store_id)
       : null,
+    linked_grocery_store_id:
+      row.linked_grocery_store_id != null &&
+      String(row.linked_grocery_store_id).trim()
+        ? String(row.linked_grocery_store_id).trim()
+        : null,
   };
 }
 
@@ -789,6 +782,70 @@ function mapGroceryItemRow(row: Record<string, unknown>): GroceryItem {
     image_url: row.image_url ? String(row.image_url) : undefined,
     in_stock: inStock,
   };
+}
+
+const zoneGroceryStoreCache = new Map<
+  string,
+  { id: string | null; fetchedAt: number }
+>();
+
+export async function fetchActiveGroceryStoreByZone(
+  zone: string
+): Promise<string | null> {
+  const cleanZone = zone.trim().toLowerCase();
+  if (!cleanZone || !supabase) return null;
+
+  const cached = zoneGroceryStoreCache.get(cleanZone);
+  if (cached) {
+    const ttlMs = cached.id ? 60_000 : 15_000;
+    if (Date.now() - cached.fetchedAt < ttlMs) {
+      return cached.id;
+    }
+  }
+
+  try {
+    let rows: Record<string, unknown>[] | null = null;
+    const primaryRes = await supabase
+      .from('grocery_stores')
+      .select('id, zone, is_active')
+      .eq('zone', cleanZone);
+
+    if (!primaryRes.error) {
+      rows = (primaryRes.data as Record<string, unknown>[] | null) ?? null;
+    } else {
+      const errMsg = `${primaryRes.error.message || ''} ${primaryRes.error.details || ''}`.toLowerCase();
+      if (errMsg.includes('is_active')) {
+        const fallbackRes = await supabase
+          .from('grocery_stores')
+          .select('id, zone')
+          .eq('zone', cleanZone);
+        if (!fallbackRes.error) {
+          rows = (fallbackRes.data as Record<string, unknown>[] | null) ?? null;
+        }
+      } else {
+        logSupabaseIssue('Supabase grocery_stores zone lookup error', primaryRes.error);
+        zoneGroceryStoreCache.set(cleanZone, { id: null, fetchedAt: Date.now() });
+        return null;
+      }
+    }
+
+    const activeStore = (rows || []).find((row) => {
+      const id = row.id != null ? String(row.id).trim() : '';
+      if (!id) return false;
+      if (row.is_active === false || String(row.is_active).toLowerCase() === 'false') {
+        return false;
+      }
+      return true;
+    });
+
+    const storeId = activeStore?.id ? String(activeStore.id).trim() : null;
+    zoneGroceryStoreCache.set(cleanZone, { id: storeId, fetchedAt: Date.now() });
+    return storeId;
+  } catch (err) {
+    logSupabaseIssue('Supabase grocery_stores zone lookup unexpected error', err);
+    zoneGroceryStoreCache.set(cleanZone, { id: null, fetchedAt: Date.now() });
+    return null;
+  }
 }
 
 export async function fetchGroceryItems(
@@ -1403,6 +1460,7 @@ type OrderLifecycleMeta = Partial<
     | 'food_gst_amount'
     | 'delivery_gst_amount'
     | 'total_gst_amount'
+    | 'has_grocery'
     | 'grocery_store_id'
     | 'food_status'
     | 'grocery_status'
@@ -1482,70 +1540,12 @@ const OPTIONAL_ORDER_COLUMNS = [
   'handed_over_at',
   'delivered_at',
   'food_status',
+  'has_grocery',
   'grocery_status',
   'doorstep_payment_method',
   'is_doorstep_paid',
   'delivery_instructions',
 ];
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-let cachedHappyGroceryStoreId: string | null = null;
-
-async function resolveCombinedOrderGroceryStoreId(
-  preferredStoreId?: string | null
-): Promise<string | null> {
-  const cleanPreferred =
-    typeof preferredStoreId === 'string' && preferredStoreId.trim()
-      ? preferredStoreId.trim()
-      : null;
-
-  if (cleanPreferred && UUID_REGEX.test(cleanPreferred)) {
-    return cleanPreferred;
-  }
-
-  if (cachedHappyGroceryStoreId) {
-    return cachedHappyGroceryStoreId;
-  }
-
-  if (supabase) {
-    try {
-      const { data: happyRows, error: happyErr } = await supabase
-        .from('grocery_stores')
-        .select('id, name')
-        .ilike('name', '%Happy Grocery%')
-        .limit(1);
-
-      if (!happyErr && happyRows && happyRows.length > 0 && happyRows[0]?.id) {
-        cachedHappyGroceryStoreId = String(happyRows[0].id);
-        return cachedHappyGroceryStoreId;
-      }
-    } catch {
-      // ignore if grocery_stores table does not exist or lookup fails
-    }
-
-    try {
-      const { data: itemRows, error: itemErr } = await supabase
-        .from('grocery_items')
-        .select('grocery_store_id')
-        .not('grocery_store_id', 'is', null)
-        .limit(1);
-
-      const candidate =
-        !itemErr && itemRows && itemRows.length > 0 && itemRows[0]?.grocery_store_id
-          ? String(itemRows[0].grocery_store_id).trim()
-          : '';
-      if (candidate && UUID_REGEX.test(candidate)) {
-        cachedHappyGroceryStoreId = candidate;
-        return cachedHappyGroceryStoreId;
-      }
-    } catch {
-      // ignore fallback lookup error
-    }
-  }
-
-  return cleanPreferred;
-}
 
 export async function createOrder(
   payload: Omit<Order, 'id' | 'created_at' | 'status'> & { status?: OrderStatus }
@@ -1579,11 +1579,16 @@ export async function createOrder(
     ? payload.grocery_items
     : [];
   const hasGroceryItems = groceryItemsList.length > 0;
-  const resolvedGroceryStoreId = hasGroceryItems
-    ? await resolveCombinedOrderGroceryStoreId(payload.grocery_store_id)
-    : null;
+  const hasGrocery = payload.has_grocery ?? hasGroceryItems;
+  const resolvedGroceryStoreId =
+    hasGrocery &&
+    typeof payload.grocery_store_id === 'string' &&
+    payload.grocery_store_id.trim()
+      ? payload.grocery_store_id.trim()
+      : null;
   const foodStatus = payload.food_status ?? (hasFoodItems ? 'pending' : null);
-  const groceryStatus = payload.grocery_status ?? (hasGroceryItems ? 'pending' : null);
+  const groceryStatus =
+    payload.grocery_status ?? (hasGrocery ? 'waiting_for_food' : null);
   const orderStatus: OrderStatus = payload.status ?? 'pending';
   const doorstepPaymentMethod =
     payload.doorstep_payment_method ??
@@ -1603,6 +1608,7 @@ export async function createOrder(
     delivery_gst_amount: deliveryGstAmount,
     total_gst_amount: totalGstAmount,
     delivery_tip: payload.delivery_tip ?? 0,
+    has_grocery: hasGrocery,
     grocery_store_id: resolvedGroceryStoreId,
     grocery_items: groceryItemsList,
     grocery_total: payload.grocery_total ?? 0,
@@ -1660,6 +1666,7 @@ export async function createOrder(
       delivery_gst_amount: deliveryGstAmount,
       total_gst_amount: totalGstAmount,
       delivery_tip: payload.delivery_tip ?? 0,
+      has_grocery: hasGrocery,
       grocery_store_id: resolvedGroceryStoreId,
       grocery_items: groceryItemsList,
       grocery_total: payload.grocery_total ?? 0,
@@ -1781,6 +1788,7 @@ export async function createOrder(
       food_gst_amount: foodGstAmount,
       delivery_gst_amount: deliveryGstAmount,
       total_gst_amount: totalGstAmount,
+      has_grocery: hasGrocery,
       grocery_store_id: resolvedGroceryStoreId,
       food_status: foodStatus,
       grocery_status: groceryStatus,
@@ -1812,6 +1820,7 @@ export async function createOrder(
     food_gst_amount: foodGstAmount,
     delivery_gst_amount: deliveryGstAmount,
     total_gst_amount: totalGstAmount,
+    has_grocery: hasGrocery,
     grocery_store_id: resolvedGroceryStoreId,
     food_status: foodStatus,
     grocery_status: groceryStatus,
@@ -1976,6 +1985,11 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     ),
     maps_link: row.maps_link ? String(row.maps_link) : null,
     items_json: rawItemsJson as Order['items_json'],
+    has_grocery:
+      row.has_grocery != null
+        ? Boolean(row.has_grocery)
+        : meta.has_grocery ??
+          (Array.isArray(row.grocery_items) && row.grocery_items.length > 0),
     grocery_store_id: row.grocery_store_id
       ? String(row.grocery_store_id)
       : meta.grocery_store_id ?? null,
@@ -2197,12 +2211,15 @@ export interface RestaurantRealtimePayload {
 }
 
 export function subscribeToRestaurants(
-  onRestaurantsChanged: (change: RestaurantRealtimePayload) => void
+  onRestaurantsChanged: (change: RestaurantRealtimePayload) => void,
+  onResync?: () => void
 ): () => void {
   if (!supabase) {
     return () => {};
   }
 
+  let hasSubscribedOnce = false;
+  let needsResync = false;
   realtimeChannelCounter += 1;
   const channelName = `restaurants-live-${realtimeChannelCounter}`;
   const channel = supabase
@@ -2230,7 +2247,19 @@ export function subscribeToRestaurants(
         }
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        if (hasSubscribedOnce && needsResync) {
+          needsResync = false;
+          onResync?.();
+        }
+        hasSubscribedOnce = true;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        if (hasSubscribedOnce) {
+          needsResync = true;
+        }
+      }
+    });
 
   return () => {
     void supabase?.removeChannel(channel);
