@@ -779,7 +779,7 @@ function mapGroceryItemRow(row: Record<string, unknown>): GroceryItem {
     id: String(row.id),
     grocery_store_id: storeRef ? String(storeRef) : null,
     name: String(row.name || 'Daily Essential'),
-    category: row.category ? String(row.category) : 'Daily Essentials',
+    category: row.category != null ? String(row.category).trim() : '',
     unit: row.unit ? String(row.unit) : '',
     price: Number(row.price) || 0,
     image_url: row.image_url ? String(row.image_url) : undefined,
@@ -859,17 +859,59 @@ export async function fetchGroceryItems(
   if (!supabase) return SAMPLE_GROCERY_ITEMS;
 
   try {
-    const { data, error } = await supabase
-      .from('grocery_items')
-      .select('*')
-      .order('name', { ascending: true });
+    let columns = [
+      'id',
+      'name',
+      'price',
+      'category',
+      'unit',
+      'image_url',
+      'is_available',
+      'grocery_store_id',
+    ];
+    let data: Record<string, unknown>[] | null = null;
+    let triedInStockFallback = false;
 
-    if (error || !data) return [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const res = await supabase
+        .from('grocery_items')
+        .select(columns.join(', '))
+        .order('name', { ascending: true });
+
+      if (!res.error) {
+        data = (res.data as unknown as Record<string, unknown>[] | null) ?? null;
+        break;
+      }
+
+      const missingCol = extractMissingColumnName(res.error);
+      if (missingCol === 'is_available' && !triedInStockFallback) {
+        triedInStockFallback = true;
+        columns = columns.map((c) => (c === 'is_available' ? 'in_stock' : c));
+        continue;
+      }
+      if (
+        missingCol &&
+        (missingCol === 'is_available' ||
+          missingCol === 'in_stock' ||
+          missingCol === 'grocery_store_id' ||
+          missingCol === 'unit' ||
+          missingCol === 'image_url') &&
+        columns.includes(missingCol)
+      ) {
+        columns = columns.filter((c) => c !== missingCol);
+        continue;
+      }
+
+      logSupabaseIssue('Supabase grocery_items query error', res.error);
+      return [];
+    }
+
+    if (!data) return [];
 
     const seenIds = new Set<string>();
     const mapped: GroceryItem[] = [];
     for (const row of data) {
-      const item = mapGroceryItemRow(row as Record<string, unknown>);
+      const item = mapGroceryItemRow(row);
       if (!item.id || seenIds.has(item.id)) continue;
       seenIds.add(item.id);
       mapped.push(item);
@@ -884,7 +926,8 @@ export async function fetchGroceryItems(
       (item) =>
         item.grocery_store_id === pairedGroceryStoreId || !item.grocery_store_id
     );
-  } catch {
+  } catch (err) {
+    logSupabaseIssue('Supabase grocery_items unexpected error', err);
     return [];
   }
 }

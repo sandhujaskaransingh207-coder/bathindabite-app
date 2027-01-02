@@ -118,19 +118,19 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const filteredItems = useMemo(() => {
-    let list = availableItems;
     if (trimmedQuery) {
-      list = list.filter((item) => {
+      return availableItems.filter((item) => {
         const haystack = `${item.name || ''} ${item.category || ''} ${item.unit || ''}`.toLowerCase();
         return haystack.includes(trimmedQuery);
       });
-    } else if (selectedCategory) {
+    }
+    if (selectedCategory) {
       const targetCategory = selectedCategory.id.trim().toLowerCase();
-      list = list.filter(
+      return availableItems.filter(
         (item) => (item.category || '').trim().toLowerCase() === targetCategory
       );
     }
-    return list;
+    return availableItems;
   }, [availableItems, trimmedQuery, selectedCategory]);
 
   const totalGroceryQty = useMemo(
@@ -237,6 +237,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                     aria-pressed={isSelected}
                     onClick={() => {
                       triggerHaptic(10);
+                      setSearchQuery('');
                       setSelectedCategoryId((prev) =>
                         prev === cat.id ? null : cat.id
                       );
@@ -336,7 +337,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                 {trimmedQuery
                   ? 'No matching items found'
                   : selectedCategory
-                    ? 'No items added in this category yet'
+                    ? 'No items in this category yet'
                     : 'No items available right now'}
               </p>
               <p className="text-xs text-neutral-500">
