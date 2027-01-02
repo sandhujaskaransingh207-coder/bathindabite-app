@@ -27,7 +27,6 @@ import {
   DELIVERY_GST_RATE,
   FOOD_GST_RATE,
   GROCERY_ADDON_FEE,
-  MAX_GROCERY_ITEMS,
   PLATFORM_GST_RATE,
   QUICK_INSTRUCTIONS,
 } from '../data/bathindaData';
@@ -62,6 +61,7 @@ import {
   PendingBufferOrder,
   Restaurant,
 } from '../types';
+import { GroceryBrowserOverlay } from './GroceryBrowserOverlay';
 import type { DoorstepPinResult } from './LeafletDoorstepPicker';
 import { getItemSellingPrice } from './PriceComparisonLine';
 import { VegBadge } from './VegBadge';
@@ -366,7 +366,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
   const [resolvedGroceryStoreId, setResolvedGroceryStoreId] = useState<string | null>(null);
   const [loadingGroceries, setLoadingGroceries] = useState<boolean>(false);
   const [groceryQuantities, setGroceryQuantities] = useState<Record<string, number>>({});
-  const [isGroceriesExpanded, setIsGroceriesExpanded] = useState<boolean>(false);
+  const [isGroceryBrowserOpen, setIsGroceryBrowserOpen] = useState<boolean>(false);
   const [settings, setSettings] = useState<AppSettings | null>(() => getCachedAppSettings());
   const [loadingSettings, setLoadingSettings] = useState<boolean>(() => !getCachedAppSettings());
   const [optimisticQtyOverrides, setOptimisticQtyOverrides] = useState<Record<string, number>>({});
@@ -407,7 +407,7 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
       setErrorInfo(null);
       setShowGstBreakdown(false);
       setShowExpandedMapModal(false);
-      setIsGroceriesExpanded(false);
+      setIsGroceryBrowserOpen(false);
       setDeliveryCardTab('delivery_type');
       setPinStatusNote(null);
       needsGeocodeRef.current = false;
@@ -838,19 +838,12 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
 
   const handleIncrementGrocery = (itemId: string) => {
     const targetItem = uniqueGroceryItems.find((item) => item.id === itemId);
-    if (!targetItem || targetItem.in_stock === false) return;
-    setGroceryQuantities((prev) => {
-      const currentTotal = uniqueGroceryItems.reduce((sum, item) => {
-        if (item.in_stock === false) return sum;
-        return sum + Math.max(0, Math.floor(prev[item.id] || 0));
-      }, 0);
-      if (currentTotal >= MAX_GROCERY_ITEMS) return prev;
-      triggerHaptic(20);
-      return {
-        ...prev,
-        [itemId]: Math.max(0, Math.floor(prev[itemId] || 0)) + 1,
-      };
-    });
+    if (!targetItem || targetItem.in_stock === false || targetItem.is_available === false) return;
+    triggerHaptic(20);
+    setGroceryQuantities((prev) => ({
+      ...prev,
+      [itemId]: Math.max(0, Math.floor(prev[itemId] || 0)) + 1,
+    }));
   };
 
   const handleDecrementGrocery = (itemId: string) => {
@@ -1424,21 +1417,13 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
             ))}
           </div>
 
-          {/* Daily Essentials Grocery Add-On (Collapsible Dropdown, Closed by Default) */}
+          {/* Daily Essentials Grocery Add-On (Trigger Card for Full-Screen Blinkit-Style Browser) */}
           {Boolean(resolvedGroceryStoreId) && (
             <section
               aria-label="Daily Essentials Grocery Add-On"
-              className="rounded-2xl bg-white shadow-xs border border-[#24963F]/20 overflow-hidden"
+              className="rounded-2xl bg-white shadow-xs border border-[#24963F]/25 overflow-hidden"
             >
-              <button
-                type="button"
-                aria-expanded={isGroceriesExpanded}
-                onClick={() => {
-                  triggerHaptic(10);
-                  setIsGroceriesExpanded((prev) => !prev);
-                }}
-                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-neutral-50/70 active:bg-neutral-100/70 transition-colors"
-              >
+              <div className="p-4 flex items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <div className="w-9 h-9 rounded-xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center shrink-0 mt-0.5">
                     <ShoppingBasket className="w-4 h-4" />
@@ -1450,166 +1435,86 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
                     <p className="text-[11px] text-neutral-600 mt-0.5 tabular-nums">
                       {totalGroceryQty > 0
                         ? `₹${formatCurrencyValue(groceryTotal)} + ₹${groceryAddonFee} Multi-Stop Rider Fee`
-                        : `Add up to ${MAX_GROCERY_ITEMS} daily essentials · ₹${GROCERY_ADDON_FEE} Multi-Stop Rider Fee`}
+                        : `Delivered with your food • ₹${GROCERY_ADDON_FEE} Multi-Stop Fee`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {totalGroceryQty > 0 && (
-                    <span className="inline-flex items-center rounded-md bg-[#24963F] text-white px-2 py-0.5 text-[11px] font-extrabold tabular-nums whitespace-nowrap">
-                      {totalGroceryQty} added
-                    </span>
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className="w-7 h-7 rounded-full bg-neutral-100 text-neutral-700 flex items-center justify-center"
-                  >
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        isGroceriesExpanded ? 'rotate-180' : 'rotate-0'
-                      }`}
-                    />
-                  </span>
-                </div>
-              </button>
-
-              <div
-                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                  isGroceriesExpanded
-                    ? 'grid-rows-[1fr] opacity-100'
-                    : 'grid-rows-[0fr] opacity-0'
-                }`}
-              >
-                <div className="overflow-hidden">
-                  <div className="px-4 pb-4 pt-1 border-t border-neutral-100 space-y-2.5">
-                    {loadingGroceries ? (
-                      <div className="space-y-2 pt-2">
-                        <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
-                        <div className="h-12 rounded-xl bg-[#F4F5F7] animate-pulse" />
-                      </div>
-                    ) : uniqueGroceryItems.length === 0 ? (
-                      <p className="text-xs text-neutral-500 pt-2">
-                        No daily essentials are currently available at the paired store.
-                      </p>
-                    ) : (
-                      <div className="space-y-2 pt-2 max-h-60 overflow-y-auto pr-0.5">
-                        {uniqueGroceryItems.map((gItem) => {
-                          const isOutOfStock = gItem.in_stock === false;
-                          const qty = isOutOfStock
-                            ? 0
-                            : Math.max(0, Math.floor(groceryQuantities[gItem.id] || 0));
-                          const limitReached = totalGroceryQty >= MAX_GROCERY_ITEMS;
-                          return (
-                            <div
-                              key={gItem.id}
-                              aria-disabled={isOutOfStock}
-                              className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 transition-opacity ${
-                                isOutOfStock
-                                  ? 'bg-neutral-100/90 border-neutral-200 opacity-65 grayscale'
-                                  : 'bg-[#F4F5F7]/75 border-neutral-200/70'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                  <p
-                                    className={`text-xs font-bold truncate ${
-                                      isOutOfStock ? 'text-neutral-500' : 'text-[#1C1C1C]'
-                                    }`}
-                                  >
-                                    {gItem.name}
-                                  </p>
-                                  {isOutOfStock && (
-                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-neutral-200 border border-neutral-300 text-[10px] font-extrabold text-neutral-700 whitespace-nowrap shrink-0">
-                                      Out of Stock
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
-                                  ₹{gItem.price}
-                                  {gItem.unit ? ` · ${gItem.unit}` : ''}
-                                  {gItem.category ? ` · ${gItem.category}` : ''}
-                                </p>
-                              </div>
-
-                              {qty === 0 || isOutOfStock ? (
-                                <button
-                                  type="button"
-                                  disabled={isOutOfStock || limitReached}
-                                  onClick={() => handleIncrementGrocery(gItem.id)}
-                                  aria-label={
-                                    isOutOfStock
-                                      ? `${gItem.name} is out of stock`
-                                      : `Add ${gItem.name}`
-                                  }
-                                  title={
-                                    isOutOfStock
-                                      ? 'Out of Stock'
-                                      : limitReached
-                                        ? `Maximum ${MAX_GROCERY_ITEMS} grocery items reached`
-                                        : `Add ${gItem.name}`
-                                  }
-                                  className={`min-h-[36px] px-3 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-transform ${
-                                    isOutOfStock
-                                      ? 'border-neutral-300 bg-neutral-200/70 text-neutral-500 cursor-not-allowed'
-                                      : 'border-[#24963F] bg-white text-[#24963F] active:scale-95 disabled:opacity-40 disabled:border-neutral-300 disabled:text-neutral-400 disabled:cursor-not-allowed'
-                                  }`}
-                                >
-                                  + Add
-                                </button>
-                              ) : (
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <div className="min-h-[36px] rounded-lg bg-[#24963F] text-white flex items-center gap-1.5 px-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDecrementGrocery(gItem.id)}
-                                      className="w-6 h-7 flex items-center justify-center"
-                                      aria-label={
-                                        qty === 1
-                                          ? `Remove ${gItem.name}`
-                                          : `Decrease ${gItem.name}`
-                                      }
-                                    >
-                                      <Minus className="w-3.5 h-3.5" />
-                                    </button>
-                                    <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
-                                      {qty}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      disabled={limitReached}
-                                      onClick={() => handleIncrementGrocery(gItem.id)}
-                                      className="w-6 h-7 flex items-center justify-center disabled:opacity-40"
-                                      aria-label={`Add one more ${gItem.name}`}
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveGrocery(gItem.id)}
-                                    aria-label={`Delete ${gItem.name} from cart`}
-                                    title="Remove item"
-                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {totalGroceryQty >= MAX_GROCERY_ITEMS && (
-                      <p className="text-[11px] font-semibold text-[#FF5200]">
-                        Maximum {MAX_GROCERY_ITEMS} grocery items limit reached for this order.
-                      </p>
-                    )}
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(12);
+                    setIsGroceryBrowserOpen(true);
+                  }}
+                  className={`min-h-[38px] px-3.5 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 active:scale-95 transition-transform shadow-xs ${
+                    totalGroceryQty > 0
+                      ? 'bg-[#24963F]/10 text-[#24963F] border border-[#24963F]'
+                      : 'bg-[#24963F] text-white'
+                  }`}
+                >
+                  {totalGroceryQty > 0
+                    ? `Edit Items (${totalGroceryQty})`
+                    : '+ Add Grocery Items'}
+                </button>
               </div>
+
+              {selectedGroceryEntries.length > 0 && (
+                <div className="px-4 pb-3.5 pt-2 border-t border-neutral-100 space-y-2">
+                  {selectedGroceryEntries.map(({ item: gItem, qty }) => (
+                    <div
+                      key={gItem.id}
+                      className="rounded-xl bg-[#F4F5F7]/80 border border-neutral-200/70 px-3 py-2 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#1C1C1C] truncate">
+                          {gItem.name}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
+                          ₹{formatCurrencyValue(gItem.price * qty)}
+                          {gItem.unit ? ` · ${gItem.unit}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="min-h-[32px] rounded-lg bg-[#24963F] text-white flex items-center gap-1 px-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDecrementGrocery(gItem.id)}
+                            className="w-6 h-6 flex items-center justify-center"
+                            aria-label={
+                              qty === 1
+                                ? `Remove ${gItem.name}`
+                                : `Decrease ${gItem.name}`
+                            }
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-xs font-extrabold tabular-nums min-w-[14px] text-center">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleIncrementGrocery(gItem.id)}
+                            className="w-6 h-6 flex items-center justify-center"
+                            aria-label={`Add one more ${gItem.name}`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveGrocery(gItem.id)}
+                          aria-label={`Delete ${gItem.name} from cart`}
+                          title="Remove item"
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-400 hover:text-[#E23744] hover:bg-[#E23744]/10 active:scale-90 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
 
@@ -2375,6 +2280,18 @@ export const CartCheckoutSheet: React.FC<CartCheckoutSheetProps> = ({
           </div>
         </div>
       )}
+
+      {/* Full-Screen Blinkit-Style Grocery Browser Overlay */}
+      <GroceryBrowserOverlay
+        isOpen={isGroceryBrowserOpen && Boolean(resolvedGroceryStoreId)}
+        onClose={() => setIsGroceryBrowserOpen(false)}
+        groceryItems={uniqueGroceryItems}
+        loading={loadingGroceries}
+        groceryQuantities={groceryQuantities}
+        onIncrementItem={handleIncrementGrocery}
+        onDecrementItem={handleDecrementGrocery}
+        formatCurrency={formatCurrencyValue}
+      />
     </div>
   );
 };

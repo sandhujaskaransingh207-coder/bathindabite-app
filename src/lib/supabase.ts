@@ -768,10 +768,13 @@ export async function fetchRestaurants(): Promise<Restaurant[]> {
 function mapGroceryItemRow(row: Record<string, unknown>): GroceryItem {
   const storeRef = row.grocery_store_id ?? row.store_id ?? null;
   const rawInStock = row.in_stock;
-  const inStock =
-    rawInStock === false || String(rawInStock).toLowerCase() === 'false'
-      ? false
-      : true;
+  const rawIsAvailable = row.is_available;
+  const isOutOfStock =
+    rawInStock === false ||
+    String(rawInStock).toLowerCase() === 'false' ||
+    rawIsAvailable === false ||
+    String(rawIsAvailable).toLowerCase() === 'false';
+  const available = !isOutOfStock;
   return {
     id: String(row.id),
     grocery_store_id: storeRef ? String(storeRef) : null,
@@ -780,7 +783,8 @@ function mapGroceryItemRow(row: Record<string, unknown>): GroceryItem {
     unit: row.unit ? String(row.unit) : '',
     price: Number(row.price) || 0,
     image_url: row.image_url ? String(row.image_url) : undefined,
-    in_stock: inStock,
+    in_stock: available,
+    is_available: available,
   };
 }
 

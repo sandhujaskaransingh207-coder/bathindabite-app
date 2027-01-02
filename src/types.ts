@@ -77,6 +77,7 @@ export interface GroceryItem {
   price: number;
   image_url?: string;
   in_stock: boolean;
+  is_available?: boolean;
 }
 
 export interface OrderGroceryItem {
