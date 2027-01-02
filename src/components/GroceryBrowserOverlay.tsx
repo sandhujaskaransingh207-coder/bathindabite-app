@@ -34,37 +34,37 @@ const GROCERY_CATEGORIES: GroceryCategoryDef[] = [
   {
     id: 'Atta, Rice & Dal',
     label: 'Atta, Rice & Dal',
-    imageUrl: '/src/assets/images/grocery_atta_rice_dal_1798904323485.jpg',
+    imageUrl: '/src/assets/images/indian_atta_rice_dal_1798907104703.jpg',
     bgClassName: 'bg-[#FEF3C7]',
   },
   {
     id: 'Milk, Bread & Eggs',
     label: 'Milk, Bread & Eggs',
-    imageUrl: '/src/assets/images/grocery_milk_bread_eggs_1798904324059.jpg',
+    imageUrl: '/src/assets/images/indian_milk_bread_eggs_1798907103627.jpg',
     bgClassName: 'bg-[#E0F2FE]',
   },
   {
     id: 'Kitchen Essentials',
     label: 'Kitchen Essentials',
-    imageUrl: '/src/assets/images/grocery_kitchen_essentials_1798904324346.jpg',
+    imageUrl: '/src/assets/images/indian_kitchen_essentials_1798907105025.jpg',
     bgClassName: 'bg-[#FFEDD5]',
   },
   {
     id: 'Cold Drinks & Juices',
     label: 'Cold Drinks & Juices',
-    imageUrl: '/src/assets/images/grocery_cold_drinks_1798904324252.jpg',
+    imageUrl: '/src/assets/images/indian_cold_drinks_1798907103502.jpg',
     bgClassName: 'bg-[#CFFAFE]',
   },
   {
     id: 'Munchies & Chips',
     label: 'Munchies & Chips',
-    imageUrl: '/src/assets/images/grocery_munchies_chips_1798904325373.jpg',
+    imageUrl: '/src/assets/images/indian_munchies_chips_1798907103749.jpg',
     bgClassName: 'bg-[#FEF9C3]',
   },
   {
     id: 'Biscuits & Chocolates',
     label: 'Biscuits & Chocolates',
-    imageUrl: '/src/assets/images/grocery_biscuits_chocolates_1798904324809.jpg',
+    imageUrl: '/src/assets/images/indian_biscuits_chocolates_1798907106442.jpg',
     bgClassName: 'bg-[#FCE7F3]',
   },
   {
