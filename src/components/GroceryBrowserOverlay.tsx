@@ -2,18 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Candy,
-  ChefHat,
-  Cookie,
-  CupSoda,
-  Milk,
   Minus,
   Plus,
   Search,
   ShoppingBag,
-  Sparkles,
-  SprayCan,
-  Wheat,
   X,
 } from 'lucide-react';
 import { GROCERY_ADDON_FEE } from '../data/bathindaData';
@@ -34,284 +26,60 @@ interface GroceryBrowserOverlayProps {
 interface GroceryCategoryDef {
   id: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  tileClassName: string;
-  iconClassName: string;
-  keywords: string[];
+  imageUrl: string;
+  bgClassName: string;
 }
 
-interface GroceryCategorySection {
-  title: string;
-  categories: GroceryCategoryDef[];
-}
-
-const GROCERY_CATEGORY_SECTIONS: GroceryCategorySection[] = [
+const GROCERY_CATEGORIES: GroceryCategoryDef[] = [
   {
-    title: 'Grocery & Kitchen',
-    categories: [
-      {
-        id: 'Atta, Rice & Dal',
-        label: 'Atta, Rice & Dal',
-        icon: Wheat,
-        tileClassName: 'bg-amber-50 border-amber-200/70',
-        iconClassName: 'text-amber-700',
-        keywords: [
-          'atta',
-          'flour',
-          'rice',
-          'dal',
-          'lentil',
-          'pulse',
-          'besan',
-          'sooji',
-          'suji',
-          'maida',
-          'rajma',
-          'chana',
-          'poha',
-          'grain',
-          'daliya',
-        ],
-      },
-      {
-        id: 'Milk, Bread & Eggs',
-        label: 'Milk, Bread & Eggs',
-        icon: Milk,
-        tileClassName: 'bg-sky-50 border-sky-200/70',
-        iconClassName: 'text-sky-700',
-        keywords: [
-          'milk',
-          'bread',
-          'egg',
-          'dairy',
-          'butter',
-          'curd',
-          'dahi',
-          'paneer',
-          'cheese',
-          'pav',
-          'bun',
-          'lassi',
-          'buttermilk',
-          'ghee',
-          'cream',
-          'breakfast',
-          'yogurt',
-        ],
-      },
-      {
-        id: 'Kitchen Essentials',
-        label: 'Kitchen Essentials',
-        icon: ChefHat,
-        tileClassName: 'bg-orange-50 border-orange-200/70',
-        iconClassName: 'text-orange-700',
-        keywords: [
-          'kitchen',
-          'essential',
-          'oil',
-          'masala',
-          'spice',
-          'salt',
-          'sugar',
-          'tea',
-          'chai',
-          'coffee',
-          'sauce',
-          'ketchup',
-          'pickle',
-          'achar',
-          'vinegar',
-          'noodle',
-          'maggi',
-          'pasta',
-          'pantry',
-          'cooking',
-        ],
-      },
-      {
-        id: 'Cold Drinks & Juices',
-        label: 'Cold Drinks & Juices',
-        icon: CupSoda,
-        tileClassName: 'bg-cyan-50 border-cyan-200/70',
-        iconClassName: 'text-cyan-700',
-        keywords: [
-          'cold drink',
-          'drink',
-          'beverage',
-          'juice',
-          'soda',
-          'cola',
-          'coke',
-          'pepsi',
-          'sprite',
-          'fanta',
-          'thums',
-          'limca',
-          'water',
-          'energy',
-          'red bull',
-          'frooti',
-          'maaza',
-          'shake',
-          'soft drink',
-        ],
-      },
-    ],
+    id: 'Atta, Rice & Dal',
+    label: 'Atta, Rice & Dal',
+    imageUrl: '/src/assets/images/grocery_atta_rice_dal_1798904323485.jpg',
+    bgClassName: 'bg-[#FEF3C7]',
   },
   {
-    title: 'Snacks & Munchies',
-    categories: [
-      {
-        id: 'Munchies & Chips',
-        label: 'Munchies & Chips',
-        icon: Cookie,
-        tileClassName: 'bg-yellow-50 border-yellow-200/70',
-        iconClassName: 'text-yellow-700',
-        keywords: [
-          'munch',
-          'chip',
-          'lays',
-          'kurkure',
-          'namkeen',
-          'bhujia',
-          'snack',
-          'popcorn',
-          'crisp',
-          'wafer',
-          'mixture',
-          'pringles',
-          'doritos',
-          'nachos',
-          'peanut',
-          'puff',
-        ],
-      },
-      {
-        id: 'Biscuits & Chocolates',
-        label: 'Biscuits & Chocolates',
-        icon: Candy,
-        tileClassName: 'bg-pink-50 border-pink-200/70',
-        iconClassName: 'text-pink-700',
-        keywords: [
-          'biscuit',
-          'cookie',
-          'chocolate',
-          'choco',
-          'sweet',
-          'candy',
-          'toffee',
-          'cake',
-          'rusk',
-          'oreo',
-          'parle',
-          'dairy milk',
-          'kitkat',
-          'wafer',
-          'dessert',
-          'ice cream',
-          'bakery',
-        ],
-      },
-    ],
+    id: 'Milk, Bread & Eggs',
+    label: 'Milk, Bread & Eggs',
+    imageUrl: '/src/assets/images/grocery_milk_bread_eggs_1798904324059.jpg',
+    bgClassName: 'bg-[#E0F2FE]',
   },
   {
-    title: 'Beauty & Personal Care',
-    categories: [
-      {
-        id: 'Beauty & Personal Care',
-        label: 'Beauty & Personal Care',
-        icon: Sparkles,
-        tileClassName: 'bg-purple-50 border-purple-200/70',
-        iconClassName: 'text-purple-700',
-        keywords: [
-          'beauty',
-          'personal',
-          'care',
-          'soap',
-          'shampoo',
-          'conditioner',
-          'face',
-          'wash',
-          'cream',
-          'lotion',
-          'toothpaste',
-          'toothbrush',
-          'oral',
-          'deo',
-          'perfume',
-          'razor',
-          'skin',
-          'hair',
-          'oil',
-          'lip',
-          'hygiene',
-          'sanitary',
-          'pad',
-          'moisturizer',
-          'sunscreen',
-          'body',
-          'powder',
-        ],
-      },
-      {
-        id: 'Household & Cleaning',
-        label: 'Household & Cleaning',
-        icon: SprayCan,
-        tileClassName: 'bg-emerald-50 border-emerald-200/70',
-        iconClassName: 'text-emerald-700',
-        keywords: [
-          'household',
-          'clean',
-          'detergent',
-          'surf',
-          'vim',
-          'dish',
-          'harpic',
-          'lizol',
-          'phenyl',
-          'mop',
-          'broom',
-          'tissue',
-          'foil',
-          'garbage',
-          'bag',
-          'freshener',
-          'liquid',
-          'spray',
-          'wash',
-          'home',
-          'battery',
-          'mosquito',
-          'coil',
-        ],
-      },
-    ],
+    id: 'Kitchen Essentials',
+    label: 'Kitchen Essentials',
+    imageUrl: '/src/assets/images/grocery_kitchen_essentials_1798904324346.jpg',
+    bgClassName: 'bg-[#FFEDD5]',
+  },
+  {
+    id: 'Cold Drinks & Juices',
+    label: 'Cold Drinks & Juices',
+    imageUrl: '/src/assets/images/grocery_cold_drinks_1798904324252.jpg',
+    bgClassName: 'bg-[#CFFAFE]',
+  },
+  {
+    id: 'Munchies & Chips',
+    label: 'Munchies & Chips',
+    imageUrl: '/src/assets/images/grocery_munchies_chips_1798904325373.jpg',
+    bgClassName: 'bg-[#FEF9C3]',
+  },
+  {
+    id: 'Biscuits & Chocolates',
+    label: 'Biscuits & Chocolates',
+    imageUrl: '/src/assets/images/grocery_biscuits_chocolates_1798904324809.jpg',
+    bgClassName: 'bg-[#FCE7F3]',
+  },
+  {
+    id: 'Beauty & Personal Care',
+    label: 'Beauty & Personal Care',
+    imageUrl: '/src/assets/images/grocery_beauty_care_1798904796676.jpg',
+    bgClassName: 'bg-[#F3E8FF]',
+  },
+  {
+    id: 'Household & Cleaning',
+    label: 'Household & Cleaning',
+    imageUrl: '/src/assets/images/grocery_household_cleaning_1798904796701.jpg',
+    bgClassName: 'bg-[#DCFCE7]',
   },
 ];
-
-const ALL_CATEGORIES: GroceryCategoryDef[] = GROCERY_CATEGORY_SECTIONS.flatMap(
-  (section) => section.categories
-);
-
-function matchesCategory(item: GroceryItem, category: GroceryCategoryDef): boolean {
-  const itemCat = (item.category || '').trim().toLowerCase();
-  const itemName = (item.name || '').trim().toLowerCase();
-  const targetId = category.id.toLowerCase();
-
-  if (itemCat && (itemCat === targetId || itemCat.includes(targetId) || targetId.includes(itemCat))) {
-    return true;
-  }
-
-  return category.keywords.some((kw) => {
-    const keyword = kw.toLowerCase();
-    // Match against category first, then item name using word-safe boundaries for short words
-    if (keyword.length <= 3) {
-      const re = new RegExp(`\\b${keyword}\\b`, 'i');
-      return re.test(itemCat) || re.test(itemName);
-    }
-    return itemCat.includes(keyword) || itemName.includes(keyword);
-  });
-}
 
 export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
   isOpen,
@@ -342,23 +110,8 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
     [groceryItems]
   );
 
-  const categoryPreviews = useMemo(() => {
-    const previews: Record<string, { count: number; image?: string }> = {};
-    for (const cat of ALL_CATEGORIES) {
-      const matched = availableItems.filter((item) => matchesCategory(item, cat));
-      const withImg = matched.find(
-        (item) => item.image_url && item.image_url.trim().length > 0
-      );
-      previews[cat.id] = {
-        count: matched.length,
-        image: withImg?.image_url?.trim(),
-      };
-    }
-    return previews;
-  }, [availableItems]);
-
   const selectedCategory = useMemo(
-    () => ALL_CATEGORIES.find((c) => c.id === selectedCategoryId) || null,
+    () => GROCERY_CATEGORIES.find((c) => c.id === selectedCategoryId) || null,
     [selectedCategoryId]
   );
 
@@ -372,7 +125,10 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
         return haystack.includes(trimmedQuery);
       });
     } else if (selectedCategory) {
-      list = list.filter((item) => matchesCategory(item, selectedCategory));
+      const targetCategory = selectedCategory.id.trim().toLowerCase();
+      list = list.filter(
+        (item) => (item.category || '').trim().toLowerCase() === targetCategory
+      );
     }
     return list;
   }, [availableItems, trimmedQuery, selectedCategory]);
@@ -422,12 +178,12 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
             <h2 className="font-display text-base font-extrabold text-[#1C1C1C] leading-tight truncate">
               Daily Essentials
             </h2>
-            <p className="text-[11px] font-semibold text-[#24963F] leading-tight mt-0.5 truncate">
+            <p className="text-[11px] font-semibold text-[#16A34A] leading-tight mt-0.5 truncate">
               Delivered with your food • ₹{GROCERY_ADDON_FEE} Multi-Stop Fee
             </p>
           </div>
           {totalGroceryQty > 0 && (
-            <span className="inline-flex items-center rounded-full bg-[#24963F]/10 border border-[#24963F]/25 px-2.5 py-1 text-[11px] font-extrabold text-[#24963F] tabular-nums shrink-0">
+            <span className="inline-flex items-center rounded-full bg-[#16A34A]/10 border border-[#16A34A]/30 px-2.5 py-1 text-[11px] font-extrabold text-[#16A34A] tabular-nums shrink-0">
               {totalGroceryQty} in cart
             </span>
           )}
@@ -442,7 +198,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search 'Atta', 'Dal', 'Chips', 'Beauty', 'Milk'..."
               aria-label="Search grocery items"
-              className="w-full min-h-[44px] rounded-2xl bg-[#F4F5F7] border border-neutral-200/80 pl-10 pr-10 text-xs sm:text-sm font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none focus:border-[#24963F] focus:bg-white transition-colors"
+              className="w-full min-h-[44px] rounded-2xl bg-[#F4F5F7] border border-neutral-200/80 pl-10 pr-10 text-xs sm:text-sm font-medium text-[#1C1C1C] placeholder:text-neutral-400 focus:outline-none focus:border-[#16A34A] focus:bg-white transition-colors"
             />
             {searchQuery && (
               <button
@@ -464,75 +220,61 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
           totalGroceryQty > 0 ? 'pb-28' : 'pb-8'
         }`}
       >
-        {/* Blinkit-Style Category Grid (Hidden while actively searching) */}
+        {/* Unified 4x2 Category Grid Under Single GROCERY Heading (Hidden while searching) */}
         {!trimmedQuery && (
-          <div className="space-y-4">
-            {GROCERY_CATEGORY_SECTIONS.map((section) => (
-              <section key={section.title} className="space-y-2.5">
-                <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-neutral-500 px-0.5">
-                  {section.title}
-                </h3>
-                <div className="grid grid-cols-4 gap-2">
-                  {section.categories.map((cat) => {
-                    const Icon = cat.icon;
-                    const preview = categoryPreviews[cat.id];
-                    const isSelected = selectedCategoryId === cat.id;
-                    const showCatImg =
-                      Boolean(preview?.image) && !failedImages[`cat-${cat.id}`];
+          <section className="space-y-2.5">
+            <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-neutral-500 px-0.5">
+              GROCERY
+            </h3>
+            <div className="grid grid-cols-4 gap-2">
+              {GROCERY_CATEGORIES.map((cat) => {
+                const isSelected = selectedCategoryId === cat.id;
 
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic(10);
-                          setSelectedCategoryId((prev) =>
-                            prev === cat.id ? null : cat.id
-                          );
-                        }}
-                        className="flex flex-col items-center gap-1.5 text-center group active:scale-95 transition-transform"
-                      >
-                        <div
-                          className={`relative w-full aspect-square rounded-2xl border overflow-hidden flex items-center justify-center transition-all ${
-                            isSelected
-                              ? 'ring-2 ring-[#24963F] border-[#24963F] bg-[#24963F]/10 shadow-sm'
-                              : `${cat.tileClassName} group-hover:border-[#24963F]/40`
-                          }`}
-                        >
-                          {showCatImg ? (
-                            <img
-                              src={preview.image}
-                              alt={cat.label}
-                              loading="lazy"
-                              decoding="async"
-                              onError={() =>
-                                setFailedImages((prev) => ({
-                                  ...prev,
-                                  [`cat-${cat.id}`]: true,
-                                }))
-                              }
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Icon className={`w-7 h-7 ${cat.iconClassName}`} />
-                          )}
-                        </div>
-                        <span
-                          className={`text-[10.5px] leading-tight line-clamp-2 ${
-                            isSelected
-                              ? 'font-extrabold text-[#24963F]'
-                              : 'font-semibold text-[#1C1C1C]'
-                          }`}
-                        >
-                          {cat.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setSelectedCategoryId((prev) =>
+                        prev === cat.id ? null : cat.id
+                      );
+                    }}
+                    className="flex flex-col items-center gap-1.5 text-center group active:scale-95 transition-transform"
+                  >
+                    <div
+                      className={`relative w-full aspect-square rounded-2xl overflow-hidden transition-all ${
+                        cat.bgClassName
+                      } ${
+                        isSelected
+                          ? 'border-2 border-[#16A34A] ring-2 ring-[#16A34A]/20 shadow-sm'
+                          : 'border border-neutral-200/70 group-hover:border-[#16A34A]/50'
+                      }`}
+                    >
+                      <img
+                        src={cat.imageUrl}
+                        alt={cat.label}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <span
+                      className={`text-[10.5px] leading-tight line-clamp-2 ${
+                        isSelected
+                          ? 'font-extrabold text-[#16A34A]'
+                          : 'font-semibold text-[#1C1C1C]'
+                      }`}
+                    >
+                      {cat.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {/* Active Filter / Section Header */}
@@ -560,7 +302,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                   triggerHaptic(10);
                   setSelectedCategoryId(null);
                 }}
-                className="inline-flex items-center gap-1 rounded-full bg-white border border-[#24963F] px-3 py-1.5 text-xs font-extrabold text-[#24963F] shadow-2xs active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-full bg-white border border-[#16A34A] px-3 py-1.5 text-xs font-extrabold text-[#16A34A] shadow-2xs active:scale-95 transition-transform shrink-0 whitespace-nowrap"
               >
                 All Items
               </button>
@@ -586,18 +328,22 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="rounded-2xl bg-white border border-neutral-200/70 p-8 text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-[#24963F]/10 text-[#24963F] flex items-center justify-center mx-auto">
+            <div className="rounded-2xl bg-white border border-neutral-200/70 p-8 text-center space-y-2.5">
+              <div className="w-12 h-12 rounded-2xl bg-[#16A34A]/10 text-[#16A34A] flex items-center justify-center mx-auto">
                 <ShoppingBag className="w-6 h-6" />
               </div>
               <p className="font-display text-sm font-bold text-[#1C1C1C]">
-                No items found
+                {trimmedQuery
+                  ? 'No matching items found'
+                  : selectedCategory
+                    ? 'No items added in this category yet'
+                    : 'No items available right now'}
               </p>
               <p className="text-xs text-neutral-500">
                 {trimmedQuery
                   ? `We couldn't find any available item matching "${searchQuery.trim()}".`
                   : selectedCategory
-                    ? `No available items in ${selectedCategory.label} right now.`
+                    ? `Try checking another category or view all available essentials.`
                     : 'No daily essentials are currently available at this store.'}
               </p>
               {(trimmedQuery || selectedCategoryId) && (
@@ -608,7 +354,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                     setSearchQuery('');
                     setSelectedCategoryId(null);
                   }}
-                  className="mt-2 inline-flex items-center justify-center rounded-xl bg-[#24963F] text-white px-4 py-2 text-xs font-extrabold active:scale-95 transition-transform"
+                  className="mt-1 inline-flex items-center justify-center rounded-xl bg-[#16A34A] text-white px-4 py-2 text-xs font-extrabold active:scale-95 transition-transform"
                 >
                   Show All Items
                 </button>
@@ -634,6 +380,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                             alt={gItem.name}
                             loading="lazy"
                             decoding="async"
+                            referrerPolicy="no-referrer"
                             onError={() =>
                               setFailedImages((prev) => ({
                                 ...prev,
@@ -669,12 +416,12 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                           type="button"
                           onClick={() => onIncrementItem(gItem.id)}
                           aria-label={`Add ${gItem.name}`}
-                          className="min-h-[34px] min-w-[66px] px-3 rounded-lg border border-[#24963F] bg-white text-[#24963F] text-xs font-extrabold tracking-wide active:scale-95 transition-transform shadow-2xs"
+                          className="min-h-[34px] min-w-[66px] px-3 rounded-lg border border-[#16A34A] bg-white text-[#16A34A] text-xs font-extrabold tracking-wide active:scale-95 transition-transform shadow-2xs"
                         >
                           ADD
                         </button>
                       ) : (
-                        <div className="min-h-[34px] rounded-lg bg-[#24963F] text-white flex items-center justify-between px-1 gap-1 shadow-xs">
+                        <div className="min-h-[34px] rounded-lg bg-[#16A34A] text-white flex items-center justify-between px-1 gap-1 shadow-xs">
                           <button
                             type="button"
                             onClick={() => onDecrementItem(gItem.id)}
@@ -712,13 +459,13 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
       {/* Floating Bottom Summary Bar */}
       {totalGroceryQty > 0 && (
         <div className="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto w-full px-4 pb-4 pt-2 pointer-events-none">
-          <div className="pointer-events-auto rounded-2xl bg-[#24963F] text-white shadow-xl shadow-[#24963F]/30 px-4 py-3 flex items-center justify-between gap-3">
+          <div className="pointer-events-auto rounded-2xl bg-[#16A34A] text-white shadow-xl shadow-[#16A34A]/30 px-4 py-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-extrabold tabular-nums leading-tight truncate">
                 {totalGroceryQty} Grocery {totalGroceryQty === 1 ? 'Item' : 'Items'} • ₹
                 {formatCurrency(totalGroceryAmount)}
               </p>
-              <p className="text-[10.5px] font-medium text-emerald-100 leading-tight mt-0.5">
+              <p className="text-[10.5px] font-medium text-green-100 leading-tight mt-0.5">
                 + ₹{GROCERY_ADDON_FEE} Multi-Stop Fee at checkout
               </p>
             </div>
@@ -728,7 +475,7 @@ export const GroceryBrowserOverlay: React.FC<GroceryBrowserOverlayProps> = ({
                 triggerHaptic(15);
                 onClose();
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-white text-[#24963F] px-3.5 py-2 text-xs font-extrabold shadow-xs active:scale-95 transition-transform shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-xl bg-white text-[#16A34A] px-3.5 py-2 text-xs font-extrabold shadow-xs active:scale-95 transition-transform shrink-0 whitespace-nowrap"
             >
               <span>Back to Cart</span>
               <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
